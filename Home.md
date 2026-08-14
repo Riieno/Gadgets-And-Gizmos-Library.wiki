@@ -585,6 +585,8 @@ Preserve the public envelope keys when relaying a frame. Do not merge presentati
 
 `AccDisplaySourceRegistry` registers one block type with an `AccDisplaySource`. The source returns the normal render payload for a requested size and can handle normalized click/input events when interactive.
 
+Use `AccDisplayConnectionRegistry` when a block entity can act as an ACC display source or target but cannot be described by one fixed block type. The registry is intended for connection discovery and visual topology; frame providers remain registered through `AccDisplaySourceRegistry`.
+
 ```java
 AccDisplaySourceRegistry.register(
         ResourceLocation.fromNamespaceAndPath(
