@@ -51,8 +51,8 @@ Use the standalone library jar while developing another mod. Do not compile agai
 
 ```groovy
 dependencies {
-    compileOnly files("libs/gadgetsngizmos-V1.2.0-Beta-13.jar")
-    runtimeOnly files("libs/gadgetsngizmos-V1.2.0-Beta-13.jar")
+    compileOnly files("libs/gadgetsngizmos-<version>.jar")
+    runtimeOnly files("libs/gadgetsngizmos-<version>.jar")
 }
 ```
 
