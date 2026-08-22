@@ -1068,9 +1068,3 @@ Keep optional-mod integration in one adapter. Check the mod is loaded before cal
 ### Version changes
 
 Patch and beta releases may add methods and types without breaking the `1.2.x` contract. A removed method, changed serialized ID or changed ownership rule requires a documented compatibility decision. Compile against the same library version you test at runtime.
-
-## Jar layout
-
-The reusable mod artifact is `gadgets-and-gizmos-lib-<artifact_version>.jar`; the current build therefore produces `gadgets-and-gizmos-lib-V1.2.0-Beta-13.jar`. Its loader-facing version remains `1.2.0`.
-
-The jar registers `gadgetsngizmos.mixins.json` and owns the `assets/gadgetsngizmos/shaders/core/area_highlight` shader resources. This source tree defines no data-pack registry/resources. Shader-registration `IOException` is wrapped as a fatal `RuntimeException` by client bootstrap. The Gradle `check` task runs `validateLibraryBoundary` to reject ordinary `import com.rieno.gadgetsandgizmos.<non-lib>...;` declarations and `validateMixinConfig` to ensure every source mixin is declared; the boundary check does not scan static imports or fully qualified references.
