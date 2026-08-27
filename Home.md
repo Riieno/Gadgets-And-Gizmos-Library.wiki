@@ -1,7 +1,7 @@
 Welcome to the Gadgets-And-Gizmos-Library wiki!
 # Gadgets & Gizmos Library API
 
-`gadgetsngizmos` is the reusable API shipped with Gadgets & Gizmos. It gives other mods typed access to controller input, precise kinetics, Sable bodies, physics helpers, ACC graph extensions, SCM controls, display frames, shipping reservations, tablet apps and shared client rendering.
+`gadgetsngizmos` is the reusable API shipped with Gadgets & Gizmos. It gives other mods typed access to controller input, precise kinetics, Sable bodies, physics helpers, ACC graph extensions, Named Event transports, SCM controls, display frames, shipping reservations, tablet apps and shared client rendering.
 
 This page specifies the supported `1.2.x` library surface. Import only the documented library packages. If an integration needs a missing capability, add a small reusable contract to the library instead of reaching across a project boundary.
 
@@ -19,6 +19,7 @@ This page specifies the supported `1.2.x` library surface. Import only the docum
 - [Sable physics](#sable-physics)
 - [Client rendering](#client-rendering)
 - [ACC graph extensions](#acc-graph-extensions)
+- [Named Event transports](#named-event-transports)
 - [Display integration](#display-integration)
 - [SCM integration](#scm-integration)
 - [Shipping](#shipping)
@@ -43,6 +44,7 @@ This page specifies the supported `1.2.x` library surface. Import only the docum
 | Simulated | `1.2.1` or newer compatible version |
 | Aeroworks | Optional, `1.2.11` or newer when installed |
 | AeroClaims | Optional, `0.9.0` or newer when installed |
+| Synaxis | Optional, `1.5.0` with LDLib2 `2.2.17` when using its G&G bridge |
 
 The loader version and artifact label can differ while a beta is being built. Depend on the loader-facing `1.2.x` API range unless a release says otherwise.
 
@@ -155,7 +157,7 @@ Package: `com.rieno.gadgetsandgizmos.lib.client`
 
 `GadgetsNGizmosLibraryConfigs` owns `server` settings in `gadgetsngizmos-server.toml`. Held angles, precise angle propagation and virtual kinetic propagation default to true; kinetic guard logging defaults to false. Read the settings when a compatible feature needs to respect them. Do not call its registration method or write the library config from another mod.
 
-Three startup system properties can disable related mixin groups before config is available: `gadgetsngizmos.disableHeldAngleMixins`, `gadgetsngizmos.disablePreciseAngleMixins` and `gadgetsngizmos.disableVirtualKineticMixins`, with legacy `ct.*` equivalents. The precise opt-out covers the five named Create/Simulated precise mixins, not the separately selected Aeroworks compatibility mixin. Aeroworks compatibility is selected only when Aeroworks is installed. The required mixin config uses a default injector requirement of one, so an unexpected ordinary target change can fail startup rather than silently disabling required behavior.
+Three startup system properties can disable related mixin groups before config is available: `gadgetsngizmos.disableHeldAngleMixins`, `gadgetsngizmos.disablePreciseAngleMixins` and `gadgetsngizmos.disableVirtualKineticMixins`, with legacy `ct.*` equivalents. The precise opt-out covers the five shared Create/Simulated precise mixins, but not the separately selected Aeroworks compatibility mixin. Aeroworks compatibility is selected only when Aeroworks is installed. The required mixin config uses a default injector requirement of one, so an unexpected ordinary target change can fail startup rather than silently disabling required behavior.
 
 The old `CreateThrustersLibrary`, NeoForge class owners, client bootstrap, `CTLibraryConfigs` and `CTKineticGuard` names remain as deprecated compatibility aliases. `CreateThrustersLibrary` aliases both IDs, the old client bootstrap delegates, and the deprecated NeoForge constructors are inert compatibility owners rather than annotated entry points. New integrations must use the Gadgets & Gizmos names and depend on `gadgetsngizmos`.
 
@@ -466,11 +468,13 @@ Package: `com.rieno.gadgetsandgizmos.lib.kinetics`
 | `HeldAngleKineticGraph` | Applies held angles through a compatible graph |
 | `PreciseKineticOutputGraph` | Applies precise output angles through a compatible graph |
 
-`KineticAngleHelper.publishRotationAngle(...)` returns false when the guard rejects the target, the block is not rotational, held-angle access is unavailable or the normalized value did not change. Held/published lookup returns `NaN` without an active held angle. Absolute lookup returns `NaN` only when held-angle access is absent and otherwise falls back to normalized integer `getRotationAngleOffset(axis)`. `getKineticRotationAngleDegrees(...)` is the separate game-time/speed value and falls back to zero without a level or rotational block. Degree normalization uses `(-180, 180]`, so `-180` becomes `180`; held changes below `0.05` degrees are unchanged.
+`KineticAngleHelper.publishRotationAngle(...)` returns false when the guard rejects the target, the block is not rotational, held-angle access is unavailable or the normalized value did not change. Held/published lookup returns `NaN` without an active held angle. Absolute lookup returns the held motion angle when present and otherwise resolves Create's live game-time, speed, local checkerboard/cog phase and block-entity phase. `getKineticRotationAngleDegrees(...)` exposes that non-held calculation directly and falls back to zero without a level or rotational block. Degree normalization uses `(-180, 180]`, so `-180` becomes `180`; held changes below `0.05` degrees are unchanged.
 
-Both graph helpers return `ApplyResult` values containing the claimed target count and non-negative stress sum. `HeldAngleKineticGraph` mutates the caller's claimed-target set, traverses all compatible connected neighbours and stops at every precise-output boundary. A null/already-claimed seed clears that graph's previous owned targets. `PreciseKineticOutputGraph` owns its target set, starts with and permits a boundary source, follows only downstream neighbours whose `source` points to the current block and stops at downstream boundaries.
+Both graph helpers return `ApplyResult` values containing the claimed target count and non-negative stress sum. `HeldAngleKineticGraph` mutates the caller's claimed-target set, traverses all compatible connected neighbours and stops at every precise-output boundary. A null/already-claimed seed releases that graph's previous ownership; a stale target already claimed by another output is not cleared. `PreciseKineticOutputGraph` owns its target set, starts with and permits a boundary source, follows only downstream neighbours whose `source` points to the current block and stops at downstream boundaries.
 
-Both clear stale targets after a normal apply, but precise apply returns `EMPTY` without clearing when its source has no level, and `clear(null, ...)` also retains its internal ownership. Held clear requires a non-null level when it owns targets. Keep each graph instance tied to one level/output owner. Directional access has one graph per kinetic owner, so applying a later face replaces or clears stale ownership from the previous face rather than maintaining independent per-face graphs.
+The built-in exact-angle publishers cover Create hand cranks, valve handles and sequenced gearshifts plus Simulated steering wheels. The optional Aeroworks mixin publishes its servo output directionally. Simulated Torsion Springs already own an exact accumulated output angle through their native API, so consumers should read that existing output rather than adding another publisher. Downstream blocks should read `getHeldRotationAngleDegrees(...)` first or call `getAbsoluteRotationAngleDegrees(...)` for the held-or-live result; they must not treat `getRotationAngleOffset(...)` as an accumulated physical angle.
+
+Both clear stale targets after a normal apply, but precise apply returns `EMPTY` without clearing when its source has no level, and `clear(null, ...)` also retains its internal ownership. Held clear requires a non-null level when it owns targets. Ownership retains the exact kinetic object as well as its position so Simulated extra-kinetic shafts are cleared instead of accidentally clearing only their parent block entity. Keep each graph instance tied to one level/output owner. Directional access has one graph per kinetic owner, so applying a later face replaces or clears stale ownership from the previous face rather than maintaining independent per-face graphs.
 
 Mixin-supplied precise apply/clear facades are server-only void operations and no-op without a level or on the client. Directional apply with a null output face is also a no-op that retains previous ownership. A non-null face whose adjacent target is not kinetic performs an empty graph apply and clears previous directional ownership.
 
@@ -715,6 +719,31 @@ Package: `com.rieno.gadgetsandgizmos.lib.graph.render`
 `GraphViewport` contains client-free pan, zoom and exact screen/graph inverse conversion, with zoom clamped to at least `0.0001` for ordinary finite values. `GraphWireGeometry` produces three orthogonal Manhattan segments through the midpoint X, clamps interpolation to `[0, 1]` and exposes squared hit distance. These helpers do not own a document format or rendering state.
 
 `GraphModel` is deliberately minimal: a node supplies `id` and `type`; an edge supplies `id`, source node/port and target node/port. `GraphCompiler` indexes generic edges without assigning data or execution meaning.
+
+## Named Event transports
+
+Package: `com.rieno.gadgetsandgizmos.lib.namedevents`
+
+`NamedEventBus` is the in-process transport boundary shared by G&G ACC graphs and optional integrations. A transport subscribes once under a stable, namespaced ID, receives every compatible event synchronously, and may publish new events with an authoritative server, dimension, position and endpoint identity.
+
+```java
+NamedEventBus.Subscription subscription = NamedEventBus.subscribe(
+        "yourmod:machine_events", event -> {
+            // Schedule work yourself if this transport owns another thread.
+            handleEvent(event.name(), event.data());
+        });
+
+NamedEventSource source = new NamedEventSource(server, level.dimension(),
+        Vec3.atCenterOf(pos), "yourmod/" + pos.asLong());
+NamedEventBus.publish(NamedEvent.of(source, "flight:set_target",
+        GraphValue.map(Map.of("altitude", 150, "heading", 270)), 64));
+```
+
+`NamedEvent` validates a nonblank topic of at most 128 characters, copies its `GraphValue` payload and clamps a negative maximum distance to zero. A zero distance is unrestricted; a positive distance is evaluated by each receiving transport against the supplied source position and dimension. `NamedEvent.excluding(transportId)` prevents a physical bridge from accepting the event it just imported.
+
+The bus deduplicates event UUIDs in a bounded recent-event window and catches/logs a failing subscriber so one optional integration cannot interrupt the others. It does not schedule work, discover receivers, authenticate topics, enforce distance, or retain a server-specific lifecycle on behalf of a transport. Subscribers must provide those policies and close dynamic `Subscription`s when their runtime is removed.
+
+G&G's ACC, Computed, CC:Tweaked rednet and optional Synaxis bridges use this API. The API itself has no dependency on any of those mods, so another integration can exchange the same immutable names and payloads without linking against their implementation classes.
 
 ## Display integration
 
@@ -996,6 +1025,7 @@ The following tables are the complete supported top-level surface for `1.2.x`. N
 | --- | --- |
 | `lib.graph` | `CompiledGraph` (`Port`); `GraphApi`; `GraphCompiler`; `GraphEventScheduler` (`Scheduled`); `GraphExecutionContext`; `GraphHostServices`; `GraphModel` (`Node`, `Edge`); `GraphNodeDefinition`; `GraphNodeExecutor`; `GraphNodeRegistry`; `GraphRuntimeRegistry`; `GraphServiceKey`; `GraphValue` |
 | `lib.graph.render` | `GraphViewport`; `GraphWireGeometry` (`Point`, `Segment`) |
+| `lib.namedevents` | `NamedEvent`; `NamedEventBus` (`Subscription`); `NamedEventSource`; `NamedEventTransport` |
 | `lib.display` | `AccDisplayConnectionRegistry`; `AccDisplaySource`; `AccDisplaySourceRegistry`; `DisplayFrameEnvelope`; `DisplaySurfaceProjection` (`Point`, `VisiblePoint`); `DisplayWidgetProjection` (`Bounds`, `Point`); `ShipInformationDisplayModes` |
 
 ### SCM and shipping
