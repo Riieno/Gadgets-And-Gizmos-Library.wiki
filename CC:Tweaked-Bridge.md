@@ -38,6 +38,7 @@ This page specifies the supported CC:Tweaked surface for Gadgets & Gizmos `1.2.x
 | NeoForge | `21.1.225` or newer compatible version |
 | CC:Tweaked | `1.118.x` |
 | Create | `6.0.10` or newer compatible version |
+| Synaxis | Optional, `1.5.0` with LDLib2 `2.2.17` |
 
 The addon checks optional blocks and integrations at runtime. A peripheral backed by an optional mod is available only when that mod and its target block entity are present.
 
@@ -210,7 +211,7 @@ The module returns high-level handles. The raw CC peripheral remains available a
 | `listGraphVariables()` | Returns active graph variable names. |
 | `getGraphVariable(name)` | Reads one active runtime variable. |
 | `setGraphVariable(name, value)` | Updates one active runtime variable immediately. |
-| `publishNamedEvent(name, data, [maximumDistance])` | Publishes through the ACC Named Event bus and optional CC rednet integration. |
+| `publishNamedEvent(name, data, [maximumDistance])` | Publishes through the ACC Named Event bus, installed shared transports and optional CC rednet integration. |
 | `receiveNamedEvent(name, data)` | Delivers an external event to this ACC without retransmission. |
 | `triggerGraphEvent(eventId)` | Queues a graph trigger without reporting whether a listener exists. |
 | `tryTriggerGraphEvent(eventId)` | Queues a graph trigger and reports whether it was accepted. |
@@ -639,7 +640,7 @@ Export reads a bounded snapshot. It does not mutate the graph, apply a draft or 
 
 ## Named Events
 
-Named Events connect ACC graphs, Computed-compatible event bridges and the optional CC:Tweaked rednet integration without exposing the graph scheduler directly.
+Named Events use G&G's shared transport bus to connect ACC graphs, optional Computed and Synaxis graph bridges, and the optional CC:Tweaked rednet integration without exposing the graph scheduler directly. The public transport API lets another server-side mod subscribe to or publish the same immutable topic/data events without linking to ACC, Computed, Synaxis or CC:Tweaked implementation classes.
 
 Use an `On Named Controller Event` node to receive an event. Its configured event name selects the topic and its `data` output contains the received graph value. Use `Send Named Controller Event` to publish a topic, data and optional Minecraft-distance limit.
 
@@ -655,7 +656,7 @@ acc.publishNamedEvent("autopilot:engage", {
 }, 64)
 ```
 
-`publishNamedEvent(...)` is a new source event. It enters the normal ACC Named Event bus and reaches matching graph nodes. When CC:Tweaked is installed, the same event is also broadcast to nearby wireless rednet computers with the event name as its rednet protocol.
+`publishNamedEvent(...)` is a new source event. It enters the normal ACC Named Event bus, reaches matching graph nodes, and is offered to every installed shared transport. When CC:Tweaked is installed, the same event is also broadcast to nearby wireless rednet computers with the event name as its rednet protocol.
 
 External transports must use `receiveNamedEvent(...)`:
 
@@ -677,6 +678,14 @@ acc:publish("autopilot:engage", { altitude = 120 }, 64)
 acc:receive("telemetry:update", { speed = 18.5 })
 ```
 
+### Optional graph transports
+
+When Computed is installed, its built-in `event_bus` event nodes use the same shared transport. A Computed event can therefore reach ACC Named Event nodes, Synaxis nodes and rednet; an ACC or rednet event can be delivered to matching Computed event nodes.
+
+When Synaxis `1.5.0` and LDLib2 are installed, its Cimulink palette adds `Send Named Event` and `On Named Event`. Both nodes have a `Named Event` topic option. `Send Named Event` publishes its numeric `value` input on a rising `pulse`; `On Named Event` exposes a matching numeric payload through `value` and raises `pulse` for one Synaxis tick. The Synaxis pair maps data to its native numeric signal type, so a nonnumeric payload is read as `0`. Use ACC/Computed graph values or a custom `NamedEventBus` transport when a receiving mod needs a structured list or map.
+
+The shared bus is server-local and is not authentication. Every transport should validate topic names and payloads before applying safety-critical actions. A positive `maximumDistance` is enforced by receiving graph transports using the source dimension and position; the normal CC wireless range remains authoritative for rednet packets.
+
 ## Rednet Named Event bus
 
 CC:Tweaked is optional. Gadgets & Gizmos and the ACC graph runtime do not load, link or depend on CC:Tweaked classes when the mod is absent. When CC:Tweaked is installed, every loaded ACC is registered internally as a wireless rednet endpoint.
@@ -689,8 +698,9 @@ This endpoint is not a modem block or ACC peripheral attachment. Do not place a 
 CC computer
     -> rednet.broadcast(message, namedEventName)
     -> nearby ACC On Named Controller Event nodes
+    -> installed shared Named Event transports
 
-ACC Send Named Controller Event node
+ACC, Computed or Synaxis shared Named Event publisher
     -> nearby CC rednet_message
     -> rednet.receive(namedEventName)
 ```
@@ -756,7 +766,7 @@ The returned values follow CC:Tweaked's normal `rednet.receive(...)` contract:
 
 | Result | Contract |
 | --- | --- |
-| `sender` | Synthetic numeric sender ID for the ACC. It is negative and stable while the ACC remains at the same dimension and block position. |
+| `sender` | Synthetic numeric sender ID for the shared publisher. It is negative and stable while that publisher remains at the same dimension and block position. |
 | `message` | The graph event data converted to ordinary Lua booleans, numbers, strings and tables. |
 | `protocol` | The ACC Named Event name. |
 
@@ -828,6 +838,8 @@ Use `ctdocs analogue_contraption_controller` for the complete input/config table
 ### Thrusters and bearings
 
 Thruster peripherals expose computer control modes, throttle, enabled state, fuel, burn time and thrust telemetry. Bearing peripherals additionally expose assembled state, head controls and attached-device fleet methods.
+
+Servo-capable bearings consume the shared exact kinetic angle used by Create and compatible Simulated/Aeroworks sources. For a Simulated Torsion Spring, the bearing reads the spring's existing accumulated output angle and follows its kinetic source chain; Gadgets & Gizmos does not replace or inject a second Torsion Spring angle publisher. Hand Cranks, Valve Handles, Sequenced Gearshifts, Steering Wheels, Torsion Springs, Aeroworks servos and the Smart Gearbox can therefore drive a bearing angle through an ordinary connected kinetic network. The Smart Gearbox publishes each face independently and preserves gear ratios and direction changes through intermediate shafts and gears; direct adjacency is not required.
 
 ```lua
 local bearing = peripheral.find("thruster_bearing")
@@ -949,13 +961,13 @@ Ordinary block-entity peripherals reject calls after their target is removed or 
 
 ### Event delivery
 
-- `publishNamedEvent(...)` creates a bus event and broadcasts it through rednet only when CC:Tweaked is installed.
+- `publishNamedEvent(...)` creates a bus event for ACC graphs and installed shared transports, and broadcasts it through rednet only when CC:Tweaked is installed.
 - `receiveNamedEvent(...)` is a local transport ingress and never retransmits.
 - `rednet.broadcast(message, protocol)` reaches ACC endpoints only when `protocol` is a nonblank Named Event name of at most 128 characters.
 - ACC endpoints consume broadcast rednet traffic only. Addressed `rednet.send(...)` packets remain computer-to-computer traffic.
 - ACC-originated rednet messages are not fed back into ACC endpoints.
 - Rednet delivery does not prove a matching graph listener exists.
-- Without CC:Tweaked, all ACC graph, variable and internal Named Event behaviour remains available; only the rednet extension is absent.
+- Without CC:Tweaked, all ACC graph, variable, shared Named Event transport and internal Named Event behaviour remains available; only the rednet extension is absent.
 
 ### Documentation consistency
 
