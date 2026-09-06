@@ -12,6 +12,7 @@ This page specifies the supported `1.2.x` library surface. Import only the docum
 - [API rules](#api-rules)
 - [Foundation and lifecycle](#foundation-and-lifecycle)
 - [Block entity probes and lookup](#block-entity-probes-and-lookup)
+  - [Port presentation groups](#port-presentation-groups)
 - [Controllers and orientation](#controllers-and-orientation)
 - [Discovery, SubLevels and menus](#discovery-sublevels-and-menus)
 - [Kinetics and bearing heads](#kinetics-and-bearing-heads)
@@ -228,6 +229,14 @@ BlockEntityDataAdapterRegistry.register(100,
 ```
 
 Higher priorities are tested first and only the first matching adapter is used. A block entity's own `BlockEntityDataProvider` declaration takes precedence; adapter ports fill only missing IDs and missing writable options. For a non-null target, published metadata maps are immutable. The null-target early return is an empty local map and should not be retained or mutated as shared state. Registering `null` or the same adapter object twice is ignored. There is no adapter unregister or snapshot API, and adapter/provider exceptions are not isolated by the registry.
+
+### Port presentation groups
+
+`BlockEntityDataPortGroups.group(ports)` derives immutable map-shaped presentation groups from a readable or writable `{ portId -> graphType }` map. It never changes the supplied map or its leaf IDs: use the original leaf ports for graph execution and saved-data compatibility, and use the returned groups only when a UI or graph editor wants to present related fields together.
+
+The helper considers these groups in order: `position` (`x`, `y`, `z`); `inventory` (`items`, `item_count`, `item_capacity`, `item_fill`); `fluids` (`fluids`, `fluid_amount`, `fluid_capacity`, `fluid_fill`); `energy_status` (`energy`, `energy_capacity`, `energy_fill`); `movement` (the directional axes, `magnitude` and `active`); ports whose IDs contain a rotation term such as `angle`, `yaw` or `roll`; then remaining IDs sharing the prefix before their first underscore. A group is returned only when it has at least two unclaimed leaves. Each leaf occurs in at most one group, and entries retain their original IDs and graph types.
+
+Null, blank and incomplete port entries are ignored. The returned outer map and every nested group map are immutable. Generated group IDs avoid collisions with real leaf IDs and with earlier generated groups by using a `_data` suffix when required.
 
 ### `BlockEntityDataProvider`
 
@@ -981,7 +990,7 @@ The following tables are the complete supported top-level surface for `1.2.x`. N
 
 | Package | Types |
 | --- | --- |
-| `lib.probe` | `BlockEntityDataAdapter`; `BlockEntityDataAdapterRegistry`; `BlockEntityDataPort` (`Access`); `BlockEntityDataProvider`; `BlockEntityLookupApi` (`ResolvedBlockPosition`); `ConnectedBlockEntityProvider` |
+| `lib.probe` | `BlockEntityDataAdapter`; `BlockEntityDataAdapterRegistry`; `BlockEntityDataPort` (`Access`); `BlockEntityDataPortGroups`; `BlockEntityDataProvider`; `BlockEntityLookupApi` (`ResolvedBlockPosition`); `ConnectedBlockEntityProvider` |
 | `lib.control` | `AnalogueAxis`; `AnalogueChannel`; `AnalogueChannelMode`; `AnalogueControlChannel`; `AnalogueSignalPacket`; `AnalogueTransmissionTarget`; `ControllerBindingOwner`; `ControllerDirectTargetReference`; `ControllerMechanic`; `ControllerMechanicBinding`; `CustomKeyEntry`; `DirectionalAnalogComponent`; `DirectionalAnalogMath`; `DirectionalAnalogSnapshot`; `DirectionalAnalogSource`; `FaceBoundSignalRoute`; `FrequencyBinding`; `IDirectControlReceiver`; `LinkedOrientationSource`; `OrientationMath`; `OrientationPayload`; `OrientationTarget` |
 | `lib.control.hardware` | `HardwareControllerBindings` (`BindingOption`); `HardwareControllerState` |
 | `lib.control.math` | `AdrcControllerMath` (`State`, `Result`); `AdrcControllerNthOrderMath` (`State`, `Result`); `LqrControllerMath`; `PidControllerMath`; `Quaternion`; `RotationMath`; `Vector3` |
