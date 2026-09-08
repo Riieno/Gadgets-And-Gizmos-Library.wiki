@@ -28,7 +28,6 @@ This page specifies the supported `1.2.x` library surface. Import only the docum
 - [Complete public surface](#complete-public-surface)
 - [Lifecycle checklist](#lifecycle-checklist)
 - [Compatibility and failure behaviour](#compatibility-and-failure-behaviour)
-- [Jar layout](#jar-layout)
 
 ## Supported versions
 
@@ -1107,3 +1106,29 @@ Keep optional-mod integration in one adapter. Check the mod is loaded before cal
 ### Version changes
 
 Patch and beta releases may add methods and types without breaking the `1.2.x` contract. A removed method, changed serialized ID or changed ownership rule requires a documented compatibility decision. Compile against the same library version you test at runtime.
+
+## Linked kinetic connections
+
+`LinkedKineticBlockEntity` (`com.rieno.gadgetsandgizmos.lib.kinetics`) extends Create's `KineticBlockEntity` for a reciprocal point-to-point connection. Both endpoints share Create's normal kinetic network: the connection conveys signed RPM at a 1:1 ratio and contributes zero generated capacity and zero stress of its own. Real generators and consumers are counted once, including parallel links, stacked pairs and loops. Overload stops the shared network through Create's normal stress handling; local shafts and cogwheel ratios still apply.
+
+Subclass it and implement `resolveKineticLink()` to return the saved partner while it is loaded, or `null` otherwise. The partner must resolve back to this endpoint, occupy a loaded block position, and share the same `Level`. Positions are the block entities' storage/plot `BlockPos` values, including Sable SubLevel plot positions, rather than transformed world/render coordinates. This API does not connect different dimensions or structurally attach physics bodies.
+
+After changing the saved partner, call `refreshKineticLink()` on the owning server thread. The base tick also checks endpoint availability. It detaches the old connection before reconnecting, schedules ordinary Create propagation, and drops unavailable partners without retaining generated RPM. Consumers own pairing persistence, SubLevel identity/lookup, loading dependencies, interaction rules and spline rendering.
+
+```java
+@Override
+protected LinkedKineticBlockEntity resolveKineticLink(){
+    return findLoadedPartner();
+}
+
+public void changePartner(BlockPos pos){
+    savedPartner = pos.immutable();
+    refreshKineticLink();
+}
+```
+
+Migration: consumers replacing a generating proxy should call `rebuildKineticNetworkOnLoad()` when reading their old server-side NBT format. During initialization this discards that network's old aggregate cache, clears proxy contributions, and recalculates loaded real members. Unloaded source/load totals are deliberately discarded because an inflated or non-finite aggregate cannot identify them; they return as their chunks load. Pair positions and IDs remain the consumer's responsibility.
+
+The addon Physics Gantry Belt Wheel uses this API in stable and experimental. Its `LinkedPos` and `LinkedSubLevelId` saves remain valid; legacy `GeneratedLinkSpeed` marks the one-time rebuild and is no longer written. Rendering chooses one endpoint independently of power direction. Replacing a pairing clears the previous reciprocal pair.
+
+Verification: `gradlew clean build` runs the linked-kinetics JUnit regressions as part of `test`. These exercise Create's network accounting and rotation propagation with a mocked level. They do not replace in-game checks of SubLevel movement, chunk unload/reload, spline visuals, source removal, parallel/serial stacks and overload recovery.
