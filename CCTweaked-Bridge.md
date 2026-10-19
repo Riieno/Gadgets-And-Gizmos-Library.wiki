@@ -3,7 +3,7 @@ Welcome to the Gadgets & Gizmos CC:Tweaked wiki!
 
 The Gadgets & Gizmos CC:Tweaked integration exposes blocks as ordinary CC peripherals and supplies a high-level Lua bridge for reading, editing, validating, applying and exporting Advanced Contraption Controller graphs.
 
-This page specifies the supported CC:Tweaked surface for Gadgets & Gizmos `1.2.x`. Use the documented Lua methods and bundled modules instead of depending on Java implementation classes or CC:Tweaked internals.
+This page specifies the supported CC:Tweaked surface for Gadgets & Gizmos `2.0`. Use the documented Lua methods and bundled modules instead of depending on Java implementation classes or CC:Tweaked internals.
 
 ## Contents
 
@@ -31,11 +31,11 @@ This page specifies the supported CC:Tweaked surface for Gadgets & Gizmos `1.2.x
 
 | Component | Supported version |
 | --- | --- |
-| Gadgets & Gizmos | `1.2.x` |
+| Gadgets & Gizmos | `2.0-pre-release-4` |
 | Graph bridge API | `4` |
 | Minecraft | `1.21.1` |
 | Java | `21` |
-| NeoForge | `21.1.225` or newer compatible version |
+| NeoForge | `21.1.228` or newer compatible version |
 | CC:Tweaked | `1.118.x` |
 | Create | `6.0.10` or newer compatible version |
 | Synaxis | Optional, `1.5.0` with LDLib2 `2.2.17` |
@@ -264,6 +264,7 @@ assert(acc:version() >= 4, "This program requires ACC graph API 4")
     nodes = table[],
     edges = table[],
     functions = table[],
+    scmActionFunctions = { [string] = string },
     variables = { [string] = graphValue }
 }
 ```
@@ -297,6 +298,8 @@ An edge row contains:
 ```
 
 Function graphs contain their own `id`, `name`, viewport, nodes and edges. Nodes cannot be wired across the root/function boundary or between different function graphs.
+
+`scmActionFunctions` maps public Ship Control action IDs to graph function IDs. Hosts without action functions return an empty mapping. Preserve these bindings with the graph revision when copying or importing a document.
 
 ### Runtime graph values
 
