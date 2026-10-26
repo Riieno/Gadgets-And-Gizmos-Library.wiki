@@ -11,23 +11,38 @@ This page specifies the supported `2.0.x` library surface. Import only the docum
 - [Adding the library](#adding-the-library)
 - [API rules](#api-rules)
 - [Foundation and lifecycle](#foundation-and-lifecycle)
+  - [Documentation sources](#documentation-sources)
+  - [CC:Tweaked peripheral hubs](#cctweaked-peripheral-hubs)
 - [Block entity probes and lookup](#block-entity-probes-and-lookup)
   - [Port presentation groups](#port-presentation-groups)
+  - [Container telemetry](#container-telemetry)
+  - [Fluid storage data](#fluid-storage-data)
+  - [Power Grid data ports](#power-grid-data-ports)
 - [Controllers and orientation](#controllers-and-orientation)
+  - [Unit conversion](#unit-conversion)
+  - [Mounted assembly controls](#mounted-assembly-controls)
 - [Discovery, SubLevels and menus](#discovery-sublevels-and-menus)
 - [Kinetics and bearing heads](#kinetics-and-bearing-heads)
 - [Virtual kinetics and alternators](#virtual-kinetics-and-alternators)
+  - [Connected storage and container automation](#connected-storage-and-container-automation)
+  - [Shared-capacity fluid storage](#shared-capacity-fluid-storage)
 - [Sable physics](#sable-physics)
 - [Client rendering](#client-rendering)
+  - [Shared GUI controls](#shared-gui-controls)
+  - [Help and documentation](#help-and-documentation)
 - [ACC graph extensions](#acc-graph-extensions)
 - [Named Event transports](#named-event-transports)
 - [Display integration](#display-integration)
 - [SCM integration](#scm-integration)
+  - [Retained attitude targets](#retained-attitude-targets)
+  - [Ship doors](#ship-doors)
 - [Shipping](#shipping)
 - [Tablet apps](#tablet-apps)
+- [CC:Tweaked bridge](CCTweaked-Bridge)
 - [Complete public surface](#complete-public-surface)
 - [Lifecycle checklist](#lifecycle-checklist)
 - [Compatibility and failure behaviour](#compatibility-and-failure-behaviour)
+- [Linked kinetic connections](#linked-kinetic-connections)
 
 ## Supported versions
 
@@ -35,7 +50,8 @@ This page specifies the supported `2.0.x` library surface. Import only the docum
 | --- | --- |
 | Library mod ID | `gadgetsngizmos` |
 | Library API range | `2.0.x` |
-| Current artifact label | `2.0.0-Beta-4` |
+| Current artifact label | `V2.0.0` |
+| Library loader version | `2.0.0` |
 | Minecraft | `1.21.1` |
 | Java | `21` |
 | NeoForge | `21.1.228` or newer |
@@ -46,7 +62,7 @@ This page specifies the supported `2.0.x` library surface. Import only the docum
 | AeroClaims | Optional, `0.9.0` or newer when installed |
 | Synaxis | Optional, `1.5.0` with LDLib2 `2.2.17` when using its G&G bridge |
 
-The addon and library have independent versions. `library_mod_version` supplies the loader dependency minimum and nested library metadata; `library_artifact_version` selects the built jar. The current library loader version and artifact label are `2.0.0-Beta-4`.
+The addon and library have independent versions. `library_mod_version` supplies the loader dependency minimum and nested library metadata; `library_artifact_version` selects the built jar. The current library loader version is `2.0.0`; the artifact label is `V2.0.0` (`gadgets-and-gizmos-lib-V2.0.0.jar`).
 
 ## Adding the library
 
@@ -67,7 +83,7 @@ Declare the loader dependency in your `neoforge.mods.toml`:
 [[dependencies.your_mod_id]]
 modId="gadgetsngizmos"
 type="required"
-versionRange="[2.0.0-Beta-4,)"
+versionRange="[2.0.0,)"
 ordering="AFTER"
 side="BOTH"
 ```
@@ -191,6 +207,80 @@ Package: `com.rieno.gadgetsandgizmos.lib.item`
 
 `ItemFoilRenderScope.overrideFor(Item)` returns the nullable foil override for one item on the current render thread. `withoutFoil(Item, Runnable)` scopes a draw, restores nested overrides after exceptions and leaves other items and threads unaffected. An item implementation may consult this override before its normal foil policy.
 
+### Documentation sources
+
+Package: `com.rieno.gadgetsandgizmos.lib.documentation`
+
+| Type | Contract |
+| --- | --- |
+| `DocumentationSource` | Asynchronous `pages()`/`load(page)` results, immutable page metadata and separate relative-link/asset resolution; `loadAsset(uri)` permits source-owned offline loading |
+| `BundledDocumentationSource` | Discovers a versioned `index.json`, Markdown pages and images from mod resources through a resource-owning class or stream callback; exposes `hasPages()`/`version()` and performs no HTTP |
+| `GitHubWikiSource` | Discovers the complete live Pages index including pagination/sidebar fallback, retrieves raw wiki Markdown, retains slugs and resolves links/assets; supports an injectable asynchronous fetch callback |
+| `MarkdownDocument` | Immutable CommonMark render tree with tables, strikethrough, autolinks, tasks, footnotes, anchors and retained static HTML/details; executable HTML is discarded |
+| `RemoteResources` | Asynchronous bounded HTTP reads with timeouts and ETag revalidation; successful session caches can be returned as stale on failure |
+
+The addon uses `BundledDocumentationSource`: `src/main/wiki` is packaged by `bundleWikiDocumentation` with a versioned index and images. Updating that snapshot is an explicit addon source change. ACC documentation performs no startup download or runtime documentation network lookup. Other consumers may independently use `GitHubWikiSource`.
+
+### Geometry and thread contexts
+
+Package: `com.rieno.gadgetsandgizmos.lib.geometry`
+
+`VoxelShapeCache.union` keys bounded immutable unions by both live shape identities. `append(base, boxes)` copies all box coordinates into its key. Original union order and dynamic changes remain visible without retaining levels/entities. `combinations(base, parts)` precomputes masks for up to twelve fixed components, with bit zero selecting the first. The cache supports concurrent chunk compilation and preserves collision/face-occlusion geometry.
+
+`ClipBounds.intersects(matrix, minX, minY, minZ, maxX, maxY, maxZ)` conservatively clips a model-space AABB against projection/view/model. Partial, camera-containing, near-edge or non-finite bounds stay visible. Subtract large plot origins first. Consumers preserve renderer bounds and `shouldRenderOffScreen` exceptions.
+
+`lib.util.ThreadContextStack<T>` supplies `current`, `push` and `pop` over a per-thread initial-value supplier. Nested overrides never cross threads, null contexts are rejected and the initial value cannot be popped. Pair push/pop in `finally`. Sable render/interaction overrides use this contract; worker threads keep their native logical-pose default.
+
+### Colour presets and dye storage
+
+Package: `com.rieno.gadgetsandgizmos.lib.color`
+
+`ColorEffectPreset` is a shared value with DEFAULT, SOLID, GRADIENT and CYCLE modes, RGB colour, 2 through 16 ordered stops, `animated` and `additive`. New/default/reset presets use white/black endpoints; existing saves retain their stops and animation. `usesStops()` identifies gradient/cycle modes. `samplePosition` samples a static gradient; `sample(time, progress, age)` shares the 240-tick cycle and spatial/lifetime offsets. Nonanimated gradients show the full spatial gradient independently of time/age; Cycle remains animated. DEFAULT samples its solid preview while `active()` remains false.
+
+`read`/`write` and `CODEC` serialise presets; malformed saved presets fall back to DEFAULT. Missing `Animated` defaults true; missing `Additive` defaults false. Existing three-/four-argument constructors retain their prior behaviour. Use `withAnimated`/`withAdditive` for independent changes. Serialise whenever `active()` **or** `additive()` is true, because default plume colour may still select additive blending. `ColorEffectTarget` lets content accept presets without exposing its implementation.
+
+`ColorStopEditor` owns selection, recoloring, adding the largest-gap midpoint, dragging, removing intermediate stops, animation and blend selection. Endpoints remain pinned and at least two stops remain. Editing a DEFAULT colour chooses SOLID; other edits preserve unrelated settings and reset restores defaults.
+
+`ColorEffectPreset.fromColors(colors, additive)` accepts at most sixteen ordered RGB values. Empty input retains defaults; one/all-equal colours create SOLID; mixed colours create evenly spaced GRADIENT stops, including repeats. `DyeColorRecipe.colorOf(stack)` accepts vanilla dyes and common colour dye tags, returning null for unrelated items. Recipes/content costs remain host policy.
+
+`DyeColorRecipe.recipe` computes deterministic four-unit mixtures of vanilla dye colours. `additional(current, next)` charges positive differences only, without refunds. Exact preset RGB is retained. `additionalGlowInkSacs` charges one sac only when additive blending changes from disabled to enabled.
+
+Package: `com.rieno.gadgetsandgizmos.lib.inventory`
+
+`PaletteDyeStorage` stores up to 128 of each of sixteen dyes plus glow ink sacs in `GLOW_SLOT` 16 (`SLOTS` 17). `slotItem` identifies ingredients; insertion accepts only the slot's item and extraction returns at most 64. `loaded()` requires the dyes only. `canPay`/`pay` validate atomically, reserving one of every dye while glow ink has no reserve. Dye-only overloads remain. `read`/`write` retain `Dyes` and additive `GlowInkSacs` counts independently of rendered ItemStack limits.
+
+`lib.tooltip.ColorEffectTooltip` is common-side tooltip data containing the preset and immutable `StoredItem(Item, int)` counts. `fromPalette` includes all ingredient slots; `animationActive` reports effective animation. Return it from `Item.getTooltipImage` without importing a renderer. The library registers its client tooltip renderer; item implementations do not import client types.
+
+### CC:Tweaked peripheral hubs
+
+Package: `com.rieno.gadgetsandgizmos.lib.compat.computercraft`
+
+`ComputerCraftPeripheralHub` depends only on CC:Tweaked's public core API. Instantiate/reference it only through a compatibility entry guarded by CC availability. It never imports addon classes or CC implementation classes. The consuming mod supplies target policy and installed-runtime method adapters.
+
+| Integration step | Contract |
+| --- | --- |
+| Construct | Supply a unique namespace and supplier of `Target(key, peripheral, methods)` records; stable target keys are independent of labels and methods are copied |
+| Bind methods | Adapt native methods through `Method.call(peripheral, computer, ctx, args)`, returning the complete `MethodResult` |
+| Attach/detach | Forward each owning peripheral's computer lifecycle to `hub.attach` / `hub.detach` |
+| Refresh | Discover only loaded available targets on the server thread; refresh periodically while `hasComputers()` even when Lua is idle |
+| Advertise | Add `peripheral_hub` to the owning peripheral's additional types |
+| Expose discovery | Delegate remote discovery and alias lookup using `@LuaFunction(mainThread = true)` |
+| Expose calls | Delegate `callRemote` on the Lua thread using `@LuaFunction`, allowing its scheduled discovery to resume with native yields |
+
+Remote contexts recheck target availability before main-thread access, retain native attachment names and expose other available targets, events, work monitors and owned mounts. Removal/detachment releases attachments/mounts. The addon `ComputerCraftPeripheralBridge` supplies ACC/linker/graph selection and CC 1.118 method adaptation; these implementation classes are outside the library API.
+
+Register `ContainerDataPeripheral` through `ComputerCraftAPI.registerGenericSource` with a `ResourceLocation` in the consuming mod's namespace. Implement `lib.inventory.ContainerDataSource` to supply loaded physical source containers and optional preferred side. Calls use the same `lib.probe.ContainerData` snapshot as graph Get Data and run server-side. This generic source exposes telemetry only; retain native capabilities for actual automation.
+
+The public Lua helper is `require("gadgetsngizmos.peripheral_aliases").withList(aliases)`. Other consumers can decorate their own detached alias maps with the same sorted `.list()` behaviour independently of ACC graph policy.
+
+### JSON files and sharing metadata
+
+Package: `com.rieno.gadgetsandgizmos.lib.storage`
+
+`JsonFileOperations.update(directory, id, editor)` edits one existing `<id>.json` through a temporary file and atomic replacement where supported. It retains the filename and properties not changed by the editor. `delete(directory, id)` removes exactly that document. Missing files, directories, symbolic links and names outside the supplied directory return false; I/O errors propagate. The host owns schema, permissions, messages and selection state.
+
+`SharedDocumentMetadata` retains author name/UUID, sharing timestamp, application/version and game version. `apply(document)` adds attribution/timestamps without replacing document identity; `copy(source, destination)` retains supported metadata on import. The addon supplies player identity, graph statistics and import policy.
+
 ## Block entity probes and lookup
 
 Package: `com.rieno.gadgetsandgizmos.lib.probe`
@@ -243,6 +333,12 @@ G&G supplies block-specific adapters for vector-bearing `max_tilt` and `control_
 
 `BlockEntityDataAdapter.isSupplemental()` defaults to false. Supplemental settings can accompany a dedicated control schema. `BlockEntityDataAdapterRegistry.hasPrimaryWritableData(BlockEntity)` tests for primary writable data after access filtering, so a supplemental setting alone does not replace direct control.
 
+Package: `com.rieno.gadgetsandgizmos.lib.probe`
+
+`BlockEntityDataAdapter.schemaRevision(target)` defaults to zero for static schemas. Dynamic adapters return a revision/fingerprint when ports change. `BlockEntityDataAdapterRegistry.dataSchemaRevision` combines nonzero adapter revisions, provider revision and container telemetry schema. Contents changing without a schema change do not require new ports.
+
+`BlockEntityDataAdapter.writeAll(target, values)` adds ordered batch writes. The registry assigns each port to its first writable adapter and forwards an immutable map while retaining provider precedence and access-policy filtering. The default delegates to `write`; an adapter may order related settings deliberately.
+
 ### Port presentation groups
 
 `BlockEntityDataPortGroups.group(ports)` derives immutable map-shaped presentation groups from a readable or writable `{ portId -> graphType }` map. It never changes the supplied map or its leaf IDs: use the original leaf ports for graph execution and saved-data compatibility, and use the returned groups only when a UI or graph editor wants to present related fields together.
@@ -293,6 +389,60 @@ Use this instead of duplicating root/SubLevel traversal.
 `BlockEntityLookupApi.ResolvedBlockPosition` keeps the resolved `BlockPos` and owning SubLevel UUID together. Keep both parts when a later packet or menu action must target the same body.
 
 `find(...)` can request a short-lived Sable load and may fall back to the root scope when a saved SubLevel cannot resolve and the position is not a plot coordinate. `findExact(...)` may request a load but never falls back. `findLoadedExact(...)` neither requests a load nor falls back. `resolveIncludingSubLevels(...)` returns `(BlockPos.ZERO, null)` for null inputs and otherwise falls back to the supplied position in root scope when traversal finds nothing.
+
+### Container telemetry
+
+Packages: `com.rieno.gadgetsandgizmos.lib.inventory`, `com.rieno.gadgetsandgizmos.lib.probe`
+
+Implement `ContainerDataSource.dataContainers()` on storage proxies and network entries with their loaded physical containers. Include the entry itself when it owns storage. `dataSide()` optionally supplies a preferred face when no unsided capability exists. `ContainerData` prefers the complete unsided inventory, then the preferred face and other available faces; telemetry does not apply an automation output filter.
+
+| API | Contract |
+| --- | --- |
+| `ContainerData.readableData(target)` | Discovers available telemetry ports without reading item slots; a `ContainerDataSource` publishes every resource category |
+| `ContainerData.capture(target, side)` | Captures one target, resolving proxy containers through their public contract |
+| `ContainerData.capture(containers, side)` | Captures a collection of physical containers |
+| `ContainerData.capture(source)` | Preserves a complete schema, typed empty maps and zero totals when a proxy has no loaded members |
+| `ContainerData.schemaRevision(target)` | Describes telemetry types/categories without scanning contents; amount changes do not alter the revision |
+| `ContainerData.Snapshot` | Immutable, detached totals; `read(port)` returns typed graph values and `values()` returns the ordinary telemetry map |
+
+Canonical storage positions and handler identities prevent duplicate totals. Native capabilities represent complete multiblocks, shared-capacity tanks contribute capacity once, and `LongEnergyStorage` supplies exact FE totals where available. Unavailable members are skipped without loading chunks. Actual content reads occur only on the server; client schema discovery does not scan slots.
+
+| Port | Value |
+| --- | --- |
+| `items` | MAP from item display name to numeric count; matching display names combine component variants |
+| `item_count`, `item_capacity`, `item_fill`, `item_types` | Total items, capacity, fill fraction and distinct display-name count |
+| `fluids` | Legacy list of fluid ID/count descriptions |
+| `fluid_levels`, `fluid_fill_levels` | MAPs from fluid registry ID to amount in mB or fraction of shared capacity |
+| `fluid_amount`, `fluid_capacity`, `fluid_fill`, `fluid_types` | Fluid totals, fill fraction and distinct fluid ID count |
+| `energy`, `energy_capacity`, `energy_fill` | FE totals and fill fraction |
+
+Fill fractions range from zero to one. `items` previously returned a list of text entries; integrations should now use map keys or map breakouts. `BlockEntityDataAdapterRegistry.dataSchemaRevision` includes the telemetry revision so saved Get Data schemas refresh automatically.
+
+Smart Vault, Smart Tank and Smart Battery addon targets expose the complete connected loaded network, including other resource categories. Shipping Manifest targets read their attached physical storage; generated `display_text` separates entries with `, `, while manually entered text remains literal. These content choices belong to the addon.
+
+For the optional Lua generic source, see [CC:Tweaked container telemetry](CCTweaked-Bridge#container-telemetry).
+
+### Fluid storage data
+
+Package: `com.rieno.gadgetsandgizmos.lib.probe`
+
+`FluidStorageData` implements `BlockEntityDataProvider` using suppliers for physical storage, shared mB capacity, available network fluid handlers, saved fuel/pump selections, a selection callback (`true` selects fuel) and game time. Delegate schema, options, revision, read and write methods to it. It exposes physical `fluid_levels`, `fluid_fill_levels`, `fluid_amount`, `fluid_capacity` and `fluid_fill`, plus writable `pump_fluid` and `fuel_fluid` strings. Physical totals include all fluids regardless of pump filtering.
+
+Dropdowns contain Any, physical/network fluid IDs and retained selections. Network discovery is cached for one tick; revisions change when choices change. Wired strings may select any registered fluid. An unchanged selection does not call the mutation callback; selection changes never move fluid. The host authorises writes and saves/synchronises changes.
+
+`FluidSelection.resolve(text)` accepts registry IDs or exact case-insensitive display names, including bundled English translations on dedicated servers. Empty text or Any resolves to an empty ID. Unknown/empty-fluid IDs and ambiguous names return `Optional.empty()`. Flowing variants do not duplicate display-name matches. Use registry IDs for portable saved configuration.
+
+See [fluid rendering and tablet gauges](#tablet-client) for presentation APIs.
+
+### Power Grid data ports
+
+Package: `com.rieno.gadgetsandgizmos.lib.probe`
+
+Register `CreateDisplayLinkDataAdapter` through `BlockEntityDataAdapterRegistry` for read-only `display_text`, `display_lines`, `line_count`, `source_name`, `source_type` and `updated_tick` ports.
+
+`PowerGridDataAdapter` optionally adapts Power Grid 0.6.2, supplementing native Create scroll and block-state controls. It exposes terminal and wire electrical readings, resistance, temperature, rotor/FE inverter data and device-specific telemetry. Explicit writes use native device setters for resistor resistance, DC/AC source settings, switches, meter precision, carbon-pile trim and display slot/colour/half-click controls. Display equations/units/prefixes use the native parser/setter. Measurements and stored energy remain read-only. Reject invalid/non-finite writes and run setters server-side with synchronisation; register above a generic fallback.
+
+Batch writes apply `signal_override_enabled` after the normalised 0 through 1 override value, so disabling wins within a batch. Native optional classes remain isolated behind the compatibility boundary.
 
 ## Controllers and orientation
 
@@ -420,6 +570,34 @@ Keep one caller-maintained PID integral or ADRC state per controlled system; sha
 
 `horizontalHeadingDegrees(origin, target)` returns the horizontal X/Z heading in `[0, 360)`: south `0`, east `90`, north `180`, west `270`. Height is ignored, and zero horizontal displacement returns zero. Finite extreme coordinates are supported; missing or non-finite coordinates are rejected. Both helpers require one shared coordinate frame.
 
+`AngleUnit` provides stable IDs `radians`, `degrees`, `turns` and `gradians`. `id`/`optionIds` support saved choices; unknown or missing IDs resolve to radians. `toRadians` and `fromRadians` preserve sign and multiple turns without clamping. One turn is 2*pi radians, 360 degrees, 1 turn or 400 gradians.
+
+`sin`, `cos` and `tan` accept the selected unit and return a ratio. `asin`, `acos`, `atan` and `atan2(y, x)` return the selected unit. Java Math domain behaviour remains, including possible NaN for invalid inverse inputs. Addon trigonometry nodes and Lua export use the same choice; saved nodes without Angle Unit retain radians.
+
+### Unit conversion
+
+Package: `com.rieno.gadgetsandgizmos.lib.control.math`
+
+`UnitConversions` supplies immutable `Unit` definitions, `Category`, `units`, `optionIds`, `unit`, readable `label` methods and `convert(value, input, output)`. Categories cover time, distance, speed, weight, fluid volume and power. Bases are seconds, meters, meters per second, kilograms and liters; weight represents mass. `TICKS_PER_SECOND` is 20, `METERS_PER_BLOCK` is 1, `LITERS_PER_BUCKET` is 1 and `MILLIBUCKETS_PER_BUCKET` is 1000.
+
+Conversions preserve signed/fractional values; identical units preserve the input. Unknown units, incompatible categories/dimensions, non-finite values and overflowing results throw `IllegalArgumentException`. Fluid units distinguish US and Imperial measures and their cups/spoons. Mass ounces and fluid ounces are separate categories.
+
+`ElectricalUnitConversions` distinguishes energy, power, current and charge. Equal electrical dimensions can use `UnitConversions.convert`; conversions between dimensions use `ElectricalUnitConversions.convert(value, input, output, fePerWatt, volts, seconds)`. Voltage and duration are required only for dimensional changes using them. Resolve FE factors through `ElectricalUnitConversions.factor`, using the live FE-per-watt-per-tick ratio and 20 TPS, rather than a static catalogue factor.
+
+### Mounted assembly controls
+
+Package: `com.rieno.gadgetsandgizmos.lib.control`
+
+`ThrusterControl` and `RcsThrusterControl` adapt a host's native controls, telemetry, position and peripheral identity. `AssemblyThrusterControl` accepts an owning peripheral type, suppliers of those adapters, a mutable alias map and a persistence callback. It shares discovery, individual/bulk controls, aliases and status tables across bearing peripherals. Validation throws `IllegalArgumentException`; Lua adapters translate that to `LuaException`.
+
+`targetId(kind, pos)` preserves the position-derived UUID format for `thruster` and `rcs_thruster`. `refreshBindings()` assigns loaded targets their IDs/default aliases. `read`/`write` retain `ThrusterAliases`; temporary target loss does not discard aliases. Hosts own server-thread scheduling and saving.
+
+`lib.discovery.MountedBlockEntities.collect(level, bodyIds, fallbackPositions)` deduplicates loaded actors/block entities across mounted bodies without loading missing bodies. Supply fallback positions only for heads without a mounted body ID; missing mounted bodies must not redirect discovery into the parent world.
+
+`lib.inventory.AssemblyResourceAccess` marks bridges and supplies insertion-only fluid/FE views. `AssemblyResources` takes loaded blocks, a fuel-consumer predicate, storage adapters and a scoped fill callback. Discovery excludes bridges to prevent recursion and counts handler identities once. Simulation is read-only, FE retains each receiver's limit, and aggregate amounts saturate at `Integer.MAX_VALUE`. `refillConsumers()` transfers compatible fluid server-side at a host-chosen interval; the addon uses five ticks. Native storage callbacks remain responsible for saving; successful consumer fills call `setChanged()`.
+
+`lib.physics.BlockEntityPosition` provides position maps/world directions through Sable projection, including nested SubLevels. All three addon bearings consume these contracts; Vector/Aileron Lua peripherals inherit the shared fleet/resource behaviour while retaining existing type IDs, aliases, faces, movement methods and saved keys.
+
 ## Discovery, SubLevels and menus
 
 ### Controller discovery
@@ -439,6 +617,10 @@ Implement `INamedBlockEntity` when discovery should show a useful player-facing 
 `ControllerDiscoveryService.firstNamed(targets, name)` returns the first complete display-label match, ignoring case and surrounding whitespace, or null for a blank or unmatched name. Caller order resolves duplicates. `allNamed(targets, name)` returns distinct matching binding IDs in that order. Hosts supply aliases as additional candidates and restrict targets to authorized bindings.
 
 `ControllerTargetMap.encode(targets)` stores an ordered NBT map of typed targets. `read(payload)` accepts that map or one discovery target; `first(payload)` returns the first valid target. Padded map keys preserve selection order through serialization and graph map operations. Invalid entries are ignored.
+
+Package: `com.rieno.gadgetsandgizmos.lib.discovery`
+
+`TargetBindingCopies.merge(destination, source, identity, combine)` produces an immutable, ordered collection without modifying either input. Destination entries are visited first; `combine(saved, incoming)` resolves matching identities and may preserve aliases while adding sub-bindings. Supply immutable bindings and a pure combining function. Include face/mode information in identity keys when those bindings must remain separate.
 
 ### Root and SubLevel ownership
 
@@ -609,6 +791,41 @@ Package: `com.rieno.gadgetsandgizmos.lib.power`
 
 `EnergyTransfer.transfer(sources, targets)` returns the total transferred FE as a long. It supplies receiver demand within each handler's limits, deduplicates handler instances, skips self-transfer and supplies input-only machines before charging bidirectional storage. There is no network-wide transfer budget. Cable hosts call it once per network per tick.
 
+`EnergyItemInventory` is an 18-slot persistent `ItemStackHandler`: slots 0 through 8 drain energy items into storage; slots 9 through 17 charge items. Call `tick(storage)` server-side, persist through inherited serialisation, and mark the owning inventory dirty from its callback.
+
+### Optional electrical storage
+
+Package: `com.rieno.gadgetsandgizmos.lib.power`
+
+`EnergyUnitConversion` converts signed watts into mutations of any `LongEnergyStorage`, with conservative floor/ceiling rounding and explicit per-tick limits. `wattHours` converts the same stored FE using the supplied FE-per-watt-per-tick ratio. `EnergyTransfer.supplyAdjacent` supplies loaded adjacent input-only machines without circulating energy between bidirectional storage blocks.
+
+`ElectricalStorage` supplies a shared `LongEnergyStorage`, loaded physical members and each member's `ConnectorOutputLimits`. Limits persist independently by attachment face:
+
+| Setting | Default | Accepted finite range |
+| --- | --- | --- |
+| `watts(face)` / `setWatts(face, value)` | 1,000 W | 0 through 1,000,000,000 W |
+| `volts(face)` / `setVolts(face, value)` | 240 V | 0 through 1,000,000 V |
+
+Zero watts or volts disables output while retaining input. Watts retain the original direction keys; voltages use an additive `Voltages` compound. Legacy saves retain their watt settings and receive the default voltage.
+
+Package: `com.rieno.gadgetsandgizmos.lib.power.powergrid`
+
+`PowerGridDeviceConnectors` discovers actual placed Power Grid Device Connectors pointing at opted-in storage members. It exposes immutable attachment descriptors and snapshot data, validates settings against attachment membership, synchronises pending transfers before FE mutations and refreshes sources afterward. Its weakly keyed storage caches retain positions rather than block entities. Use `setVoltage(storage, member, face, volts)` for validated voltage changes. Configured source voltage may fall under load because native resistance, watt limits and available energy constrain output.
+
+`PowerGridDeviceConnectorBehaviour` replaces the native FE adapter only for `ElectricalStorage` hosts. Native connector blocks, terminal geometry and wires remain owned by Power Grid. Electrical input and output use the same shared FE pool, with no second buffer. Pending transfers settle once per tick before another operation spends that energy. Other hosts retain their native adapter/proxy behaviour.
+
+`volts()`, `amps()` and `watts()` expose finite, converged native circuit readings. Snapshot connector rows contain `Member`, `Connector`, `Face`, `Watts`, `Volts`, `ActualVolts`, `ActualAmps`, `TransferWatts` and the compatible `ActualWatts` output field. Positive `TransferWatts` means input to storage; negative means output. `ActualWatts` remains nonnegative output only. Circuit readings are current-tick V, A and W; transfer meters separately average FE over 20 completed ticks. Resource snapshots also contain `PowerGridWattHours` and `PowerGridCapacityWh`.
+
+`refresh`, `synchronize` and `connections` reject detached block entity hosts before resolving their controller. Deserialize energy/settings without resolving multiblocks; synchronise during normal server ticks after world attachment. Saved controller links, energy, voltage and watts retain their formats.
+
+`PowerGridEnergyPort` describes owner, centre, face, scale and stable port index without optional Java references. `connectorState()` resolves model state lazily. `PowerGridEnergyBridge` remains available for hosts implementing native `IElectric` and `IElectricEntity`: create it before registering `behaviour()`, delegate `buildCircuit`/`terminal`, tick server-side, remove its behaviour on destruction, and use `redirectWire` for multi-member endpoints. It shares native conversion budgets across ports and reads live `IFEBridgeHandler` ratios.
+
+Load native Power Grid integration only when Power Grid 0.6.2 is present. `PowerGridUnits.available` and `fePerWatt` provide safe availability/live-ratio queries without resolving native types when absent. `lib.compat.OptionalBlockEntityFactory.optional` creates a lazy class-name constructor guarded by mod presence with a normal fallback. Common registration must not eagerly load native optional interfaces.
+
+The addon consumes placed connectors through `ElectricalStorage`; connector locations, Smart Container tabs, server ownership checks and content NBT remain addon policy. Both projects accept `-Ppowergrid_jar=<path>` for compilation; addon development runs additionally accept `-Ppowergrid_validation=true` and `-Parchitectury_jar=<path>`. Optional mods are not bundled.
+
+See [electrical unit conversion](#unit-conversion) and [Power Grid data adapters](#power-grid-data-ports).
+
 ### Connected storage and container automation
 
 Package: `com.rieno.gadgetsandgizmos.lib.create`
@@ -622,6 +839,58 @@ Package: `com.rieno.gadgetsandgizmos.lib.inventory`
 `ContainerAutomation` retains stock targets, owner and controller bindings. Global locks, Create filters and adjacent push/pull controls are retired: their setters have no effect, getters return false or an empty filter, and `accepts` returns true. Old values are ignored and omitted on the next save. Stock replenishment does not replace third-party item capabilities.
 
 `ContainerAccessRegistry` and `ContainerAutomationPolicies` are deprecated inactive compatibility APIs. Access is allowed, policy registration has no effect, and `wrap`/`unwrap` return the supplied handler unchanged, including null. `sameStorage` compares handler identity. These APIs do not intercept menus, transfers, interaction or breaking.
+
+Package: `com.rieno.gadgetsandgizmos.lib.inventory`
+
+`LocalResourceStorage.localResources()` returns a block's physical item, fluid and FE handlers, including its own multiblock. Network entry blocks implement this contract so explicit bindings and resource accounting can resolve storage without recursively entering a wireless capability facade. `ResourceRouting.access` and `WorkerContainerAccess` respect it.
+
+`ContainerStorageNetworks.track(source)` weakly tracks live `WorkerOrchestrator` sources from their server tick. `track(source, storageAdapter)` also accepts other controllers; supply a non-capturing adapter so the index remains weak. `connected(entry)` joins explicitly linked networks through shared storage identities and returns loaded physical storage without requiring an online player. `connected(entry, viewer)` adds viewer permission filtering. Multiblocks and equivalent dimension wrappers are deduplicated; unavailable members never cause chunk or SubLevel loads. Topology is cached per dimension and tick. Call `invalidate()` after link changes needing immediate same-tick visibility. Server shutdown clears the index.
+
+Create one `ContainerNetworkAccess` per entry block. It implements `IItemHandler`, `IFluidHandler` and `IEnergyStorage`; register only the resource capabilities appropriate to that block. Its live handler layout refreshes every tick, so cached capabilities follow network edits. Operations preserve item/fluid components and native handler restrictions. NeoForge FE capability totals saturate at the integer limit.
+
+`ContainerNetworkAccess.pool(entry)` resolves the network's physical `ResourceRouting.Pool` for an immediate operation. The overload accepting a block predicate filters physical members before resolving handlers, for example to omit staging buffers. Retain a pool only for the operation or tick that resolved it.
+
+`ResourceRouting.Pool` deduplicates handler identities. `access` resolves loaded capabilities with authored face restrictions; `combine` unions pools. Insert/extract simulations are read-only. Move operations accept budgets and predicates and exclude handlers shared by source and destination. The host supplies authorisation, rate limits and physical docking checks.
+
+`ResourceBalancer.balance(pools, itemPredicate, fluidPredicate, limits)` equalizes compatible buffer fill percentages while preserving components and native insertion/extraction rules. `Limits(items, fluids, energy)` bounds committed movement. `Result` reports moved quantities and `changed()` identifies affected handlers for saving and synchronisation. Balanced integer allocations remain stable.
+
+Package: `com.rieno.gadgetsandgizmos.lib.compat.simulated`
+
+`SimulatedConnectorStorage.localResources(blockEntity)` returns only a loaded Simulated connector's physically owned buffers. It never follows its docking peer or wireless capability view. Unavailable, removed or client-side endpoints return `Pool.EMPTY`. Handler identities remain stable while retained; simulations do not mutate, FE respects native throughput, and committed changes save/synchronise the connector. Rollback restores the same physical buffer even after undocking. Callers authorise any cross-ship transfer separately.
+
+### Shared-capacity fluid storage
+
+Packages: `com.rieno.gadgetsandgizmos.lib.inventory`, `com.rieno.gadgetsandgizmos.lib.create`
+
+`SharedCapacityFluidTank` stores up to 128 exact fluid/component variants in one shared capacity. Typed drains preserve components and simulations do not notify or mutate. NBT writes a `Fluids` list and imports the legacy single `Fluid` entry without truncating its contents. `CombinedFluidTank` groups matching physical member contents and caches the grouping by member revisions, exposing a live Create-compatible tank view.
+
+`MultiFluidTankBlockEntity` retains Create's tank geometry while saving each member's fluids on that member. `IndependentFluidContainer` opts into connectivity which avoids native single-fluid merge/split transfers. Formation and splitting preserve unlike fluids; legacy controller overflow redistributes only into loaded members. The host supplies `capacityPerBlock()` and change callbacks.
+
+`FluidExtractionPolicy` chooses the fluid advertised and drained by automation across an entry's connected network; insertion remains unrestricted. `FuelResourceStorage.fuelResources()` supplies a separate authored fuel view. `FilteredFluidHandler` supports selected fluids and shared headroom without counting unrelated fluid as fuel or multiplying capacity. Its three-argument constructor accepts `filterInsertion=false` for output-only filtering; the default filters both directions.
+
+`ContainerNetworkSnapshot.fluidChoices(permittedTargets)` supplies up to 128 fluid choices with exact long totals independently of item pagination. Pass viewer-filtered targets when constructing player interfaces.
+
+### Storage inventory actions
+
+Package: `com.rieno.gadgetsandgizmos.lib.inventory`
+
+`ItemStorageGrid.refresh(sources, search, row, rows)` builds a filtered, paged capability-slot view. `stack` returns copied display contents; `simulateExtract`, `extract` and `insert` use authoritative handlers. `exchange(slot, offered, recovery)` exchanges a full slot and returns rejected contents through the required recovery callback. Refresh sources and validate player access before each operation.
+
+`FluidContainerTransfers.transfer(player, carried, tank, fillContainer)` exchanges one bucket-sized container and returns the new cursor stack, recovering surplus containers to inventory/drop. `transferBucket` chooses extraction for an empty bucket and insertion for a filled fluid bucket. Both require a complete bucket during simulation; incompatible fluid or insufficient space leaves storage unchanged. The server menu owns authorisation and applies the returned cursor stack.
+
+`ItemSlotActions.apply(container, inputSlot, outputSlot, allowed, action)` validates a one-item copy and output space before committing an explicit action. A null/empty result rejects it without changing the input. Keep the eligibility predicate read-only.
+
+`lib.item.ItemBindingData.read(stack, root)` returns a defensive binding snapshot. `clear(stack, root, label)` removes only that binding root and its generated name suffix, retaining unrelated custom data and player naming. Empty custom data and redundant generated names are removed. The consuming mod supplies binding schema, eligibility and tracker callbacks.
+
+`TimedItemSlotAction.start(container, inputSlot, outputSlot, action, duration)` reserves an action against the complete input stack while output is empty. Server ticks return `RUNNING`, `READY` or `CANCELLED`. Input item/count/components or output changes cancel it; another start while active is rejected. The timer never moves items. On completion, apply the transform through `ItemSlotActions.apply`, then `cancel()` the timer. Progress and duration support menu synchronisation.
+
+### Transfer measurements
+
+Package: `com.rieno.gadgetsandgizmos.lib.inventory`
+
+`TransferMeter` separately records accepted IN and OUT and reports averages over the previous 20 completed game ticks. Simulation, saved-data loading and internal tank redistribution do not count. Measurements are transient; reloading or unloaded time cannot create historical spikes.
+
+`TransferTrackedStorage.transferRates()` exposes those readings. `ContainerContentsSnapshot.capture` adds `TransferIn` and `TransferOut` doubles for participating hosts. `TransferItemStackHandler` meters inserts, extracts and direct slot replacements; replacement stacks retain separate incoming/outgoing counts, and loaded contents establish the baseline. `TransferRateUnit` converts per-tick readings to tick, second, minute or hour using nominal 20 TPS.
 
 ## Sable physics
 
@@ -672,6 +941,8 @@ void tickControl(ServerSubLevel root) {
 
 The library owns a package-private NeoForge invalidation bridge for normal body and plot changes. It is lifecycle wiring, not public API. Custom actor-link changes still call `SableAssemblyTopologyInvalidation.invalidate(...)` explicitly.
 
+`SablePhysicalConnectionApi.markExternalAttachment(handle)` classifies joints between separate vehicles. `assemblyBodyIds(level, roots)` follows structural attachments and excludes those joints; native Simulated docking joints are classified automatically. `connectedBodyIds` retains the complete physical graph for archives/other consumers. A docked station and neighbouring ships must not become the vessel's navigation hull.
+
 ### Dynamics and impulses
 
 `SableAssemblyDynamicsApi.sample(root)` follows Sable's connected chain but assigns depth zero only to the root and `-1` metadata to other rows. `sample(topology)` preserves the topology selection/depth metadata. A `Snapshot` contains root-local aggregate mass, centre of mass, inertia, inverse inertia and ordered `BodyDynamics` entries. Top-level `physicsAvailable` describes the root rigid body; inspect each body when every status matters. `aggregate(...)` deduplicates selected IDs. An empty selection, missing requested ID or mass-unavailable body returns a loaded zero aggregate instead of partial mass. `Tensor` supplies `ZERO`, matrix conversion, vector transformation and maximum-diagonal helpers.
@@ -698,6 +969,8 @@ The library owns a package-private NeoForge invalidation bridge for normal body 
 
 `AttachmentFrames.alignAxes(sourceNormal, sourceAxis, targetNormal, targetAxis)` returns a new normalized JOML quaternion aligning two attachment frames. Normals are outward `Direction` values and tangents are perpendicular unsigned `Direction.Axis` values using their positive direction. Nulls and parallel normal/tangent pairs are rejected. Reversing rail travel therefore does not add a half-turn.
 
+`SableSplineConstraint.updateLevelWorldAnchor` adds upright/yaw angular constraints while translation follows the complete 3D spline. `lib.navigation.SplineConstraintFrame.levelLocalFrame` derives the solver frame with a vertical-leg heading fallback. Existing spline callers retain free-rotation behaviour. The addon uses loose lane navigation for dock approaches and retains physical spline constraints for other consumers.
+
 ### Collision and particle occlusion
 
 `SubLevelParticleOcclusion` provides ray, leading-face probe, synchronous swept-bounds and incremental swept-bounds queries over loaded plots. For ordinary finite inputs, invalid, unavailable and unobstructed distance paths return non-negative `maxDistance`, so unavailable is not distinguishable from clear from that value alone. Supply finite direction, bounds and distance values; NaN is not repaired. A hit subtracts a `1/16` block safety margin. Some later pose, bounds, block or collision access can still propagate runtime/linkage failures.
@@ -718,6 +991,53 @@ Hull geometry, collision and ground-support contracts support route planning wit
 
 Queued plans attempt long destination shortcuts at a sparse node cadence. Near-target segments and accepted grid edges still require full validation. Synchronous validators keep their existing behaviour.
 
+`ReactiveCollisionAvoidance.resolveVerifiedProximity` ranks sparse candidates by outward separation, exact-hull verifies in that order and returns the first usable departure. Pending, blocked and non-finite verification never authorises movement; retained host scans continue in later ticks.
+
+`ObstacleDetourPlanner.PendingProbe` and `QueuedPlan.advancePending` retain a candidate/current leg while collision work is pending. Existing boolean `advance` remains available. `SablePathfinder.compoundCollisionValidator` and budgeted overloads accept a predicate selecting segments allowed to leave initial overlap. Recovery must reduce overlap and later obstacles remain blocking. Default overloads stay strict; release retained validators when cancelling plans.
+
+`RouteTrafficPriority.resolveCoordinated` preserves pairwise priority and selects one deterministic priority holder for a circular yield chain. Hosts still verify hull clearance and supply bypasses. `routeOccupancyCost` provides routing cost without granting right of way.
+
+### Dock approach geometry
+
+Package: `com.rieno.gadgetsandgizmos.lib.navigation`
+
+`SplinePathNetwork` stores immutable paths with stable shared `Node` IDs. Free endpoints are ENTER/EXIT; through controls use JUNCTION. Limits are 256 nodes, 64 paths and 2,048 control references. `toTag`/`fromTag` retain roles/identities; bounded `write`/`read` encode node indices for network payloads.
+
+| Operation | Contract |
+| --- | --- |
+| `linear` | Migrates an ordered corridor with Enter first and Exit last |
+| `flipEndpoint` | Swaps a free end and its paired free end where present without changing shared junctions |
+| `branch` | Preserves the source, adds a terminal and joins nearby geometry when appropriate |
+| `joinEndpoint` | Merges an endpoint with an existing control or splits another curve at a shared junction |
+| `move`, `insert`, `remove`, `snap`, `projection` | Support authored geometry edits, retaining shared control identity |
+| `duplicate` | Copies a complete lane with independent node IDs and existing endpoint roles |
+| `canRemoveEndpoint`, `removeEndpoint` | Remove added paths/unshared controls while preserving the required main path |
+| `routable` | Accepts components with both Enter and Exit and rejects terminal roles on through junctions |
+
+`routes`, `routesAt` and junction-based overloads search directed geometry and respect endpoint roles. Ingress searches reverse edges to an Enter and returns controls in forward order; egress follows forward edges to Exit. `select` uses travel/arc distance plus caller traffic cost. `Route.priority` and `selectPrimary` prefer clear routes, then the primary authored lane, then travel/traffic cost. The compatible four-argument `Route` constructor remains available. Reservations still determine right of way; a low routing cost does not grant ownership.
+
+`DockingApproachAxis(tip, facing, distance)` represents a straight detection axis clamped to 1 through 64 blocks. `endpoint` supplies its edit handle; `constrain` projects edits to that axis. `intersections(network)` finds actual cubic-lane crossings within 0.05 blocks, retaining lane/existing-node identity. Nearby lanes which do not intersect are not connected. `bind(network, axes)` inserts missing crossing controls and exposes node-to-axis indices. `followLanes(network)` ends at the farthest crossing on the last intersecting lane, searching within the full supported range independently of the prior endpoint. With no crossing it returns a one-block axis.
+
+`DockingApproachPath` retains the network and detection range in the connector frame. `capture`/`worldNetwork` and `captureLanes`/`worldLaneLayout` transform saved/visible geometry. `WaypointSplineData` encodes bounded control lists independently of content. Existing constructors, `corridor()` and legacy NBT remain supported.
+
+Ingress stops at a detected lane/axis crossing. Departure moves straight out from the connector tip to a crossing, then follows its lane to Exit. Detection axes never create lane crossovers. A configured connector with no in-range crossing has no usable route. Legacy `Connection` records/control serialisation still round-trip, but their old connector curves no longer participate in navigation. Empty-control records can retain crossing identity.
+
+Old tags without `DetectionAxis` migrate the former alignment distance only as far as existing crossings, capped at 64 blocks. New saves write `DetectionAxis=true`, retaining deliberately short ranges. Network control IDs and endpoint roles remain stable.
+
+### Dock approach traversal and traffic
+
+`SplineRouteTraversal` acquires the directed entry and advances legs in order, retaining progress in NBT. `update(position, forward, captureRadius, lookahead)` requires heading alignment before first capture; `aligningAtEntry` identifies that region. Later crossings cannot acquire a different leg. Short sampled legs advance consecutively when already passed along the continuation, avoiding stale targets behind the ship.
+
+`forward(lookahead)` supplies a tangent independently of lateral position error. `headingSpeedLimit` smoothly reduces travel speed while turning into the lane. `remainingControls(position)` respects the retained cursor; `trafficControls(position, lookahead)` supplies a bounded future corridor. `withContinuation(spline, distance)` preserves captured prefix/cursor progress, rejects already-passed detour splits and allows uncaptured approaches to choose another valid entrance.
+
+`DockTrafficGeometry` uses immutable `Obstacle`, `Movement`, `Traffic` and `Assessment` snapshots. `blocker` sweeps supplied relative hulls against world obstacles. `occupancyCost` and `detourCost` guide lane selection; `routesConflict` compares swept hull geometry across adjacent/diagonal lanes and floors. Consumers supply current world poses, physical hulls and remaining movements, omitting their own reservations.
+
+`assess` checks both lane travel and final connector translation. Clear primary routes are preferred; clear bypasses remain available. Overloads retain a valid route while traffic requires waiting, constrain captured forward continuation and incorporate forecast berth bounds/movements. Forecast conflicts affect selection without permanently closing a corridor. Current obstacles still enforce physical clearance. A temporarily occupied future exit need not reject a reachable arrival; obstruction feedback is retained.
+
+`refreshApproach` retains a clear selected route. When that route or its final translation becomes blocked, it evaluates forward alternatives preserving captured progress and primary-lane preference. With no clear forward alternative, the current route waits. Traffic-aware `selectRoute` compares forecast conflicts before lane priority/travel distance.
+
+`Movement.speed` is world distance per second; its compatible three-argument constructor defaults to 1. `dockingBlocker` checks the complete docking translation against current hulls and the distance other vessels may travel in the supplied time window. `sweptBounds` exposes the full hull sweep. Reserve that sweep before capture movement and retain it throughout docking. Publish untraveled routes only; uncaptured movements include their path to the lane entrance.
+
 ### Assembly archives and schematics
 
 Package: `com.rieno.gadgetsandgizmos.lib.physics.archive`
@@ -734,11 +1054,13 @@ Package: `com.rieno.gadgetsandgizmos.lib.nbt`
 
 `BlockEntitySnapshots.create(level, position, state, data)` validates the registered block-entity type against its state before creating a detached preview. Air, missing types and incompatible states return null. Non-full blocks are supported. Hosts can memoize unavailable results with `RevisionSnapshotCache` and invalidate them when physical snapshots change.
 
+`SubLevelSchematicFiles.directory(server)` resolves the instance-level `server.getServerDirectory()/schematics` directory on integrated and dedicated servers. Client catalogues resolve their own instance directory independently; hosts suppress duplicates when an integrated server shares that directory.
+
 ## Client rendering
 
 Package: `com.rieno.gadgetsandgizmos.lib.client.render`
 
-All types in this section are client-only.
+Types below `lib.client` are client-only. Keep their setup and rendering code off the logical server.
 
 ### Area highlights and SubLevel poses
 
@@ -778,6 +1100,28 @@ The renderer owns input transformation, hosted ticking and cleanup. A changed ta
 
 `DiagramScreenAccess` is the mixin-backed bridge for upstream private screen details. It exposes viewport update, yaw/pitch-step rotation, SubLevel content rendering, framebuffer release, paper visibility, last/current paper and tab offsets, and render time. The library installs it automatically. Consumers may use the typed bridge where required but must not implement it or call the mixin class.
 
+### Visibility and retained rendering
+
+Package: `com.rieno.gadgetsandgizmos.lib.client.render`
+
+`RenderSurfaceVisibility` owns nonblocking GPU visibility queries for an independently refreshed world surface. Draw through `track(renderType)` and call `isVisible()` before refreshing contents; `close()` releases queries. Wrapping preserves original shader/depth/polygon offset/geometry/filtering. Unknown results permit an initial frame; surfaces absent from the last player frame are hidden. Secondary-camera/offscreen GUI draws must not update the player's visibility state.
+
+`probe(poses, buffers, localBounds)` checks conservative local bounds against current projection/pose without writing colour/depth or blocking on results. Present the probe every frame, including frames where expensive work is skipped. Bounds must enclose all content with an outward margin. Completed results are used conservatively after presentation gaps; fully clipped volumes reject work and partial visibility keeps the presentation active.
+
+`RenderVisibilityGate<K>.shouldRender(owner, context, poses, buffers, localBounds)` retains probes by owner/context identity. Use distinct contexts for item transforms/panel faces. GUI and secondary-camera rendering bypass the gate. Entries expire after five seconds; world exit and `close()` release retained queries on the render thread. A closed gate can start fresh entries.
+
+Keep simulation and interaction outside visibility gates. A hidden cached surface continues presenting its retained texture/probe, while expensive preparation, client app ticks and offscreen raster updates may stop until visible again.
+
+`RenderGeometryCache.render(poses, buffers, refresh, draw)` records local vertices on refresh and replays their types, depth offsets, UVs, normals and lighting through the current pose. The callback receives a local buffer source. Frozen replay does not renew visibility/feed demand; `RenderSurfaceVisibility.untracked(type)` unwraps a tracked type when retaining old geometry intentionally.
+
+`SectionUpdateQueue.add(x, y, z, immediate)` coalesces section notifications and retains immediate priority. `drain` delivers once per section and retains additions during delivery or after failure. `clear` discards obsolete notifications when meshes are replaced. Use on the owning render thread. Camera terrain excludes Sable plot sections, whose existing ship invalidation path supplies updates in the correct camera context.
+
+`ClientRenderDistance.within(owner, maximumBlocks)` projects SubLevel positions into world space. Ordinary blocks use effective horizontal client chunk distance; SubLevels use Sable spatial tracking range, optionally capped by the supplied maximum.
+
+Common-side `lib.physics.ClientEffectGate.installRange` installs a client range policy without loading client renderers on a server. `withinRange` rejects non-client owners. `clearOutput` checks terrain/loaded-body collision shapes, including the owner's hull, without changing physical thrust or processing.
+
+`SplineModelRenderer` tiles NORTH-facing partials using baked vertex bounds and stretches each segment to its sampled chord; anchors/segments share the spline centre. Model identity changes invalidate bounds after reload. The material overload accepts a caller `RenderType`; `DesaturatedModelRenderTypes.cutoutMipped()` converts sampled block-atlas RGB to luminance before tinting, retaining alpha cutouts, lightmap and fog. The library client bootstrap registers/reloads its shader.
+
 ### Shared GUI controls
 
 Package: `com.rieno.gadgetsandgizmos.lib.client.ui`
@@ -802,6 +1146,80 @@ Package: `com.rieno.gadgetsandgizmos.lib.client.recipe`
 
 `BulkProcessingLayout` supplies shared recipe-viewer dimensions, input/output slot positions and `render(GuiGraphics, left, top, BlockState)` for a static preview. Hosts supply the block state and recipe categories; the preview creates no addon block entities or particles.
 
+Package: `com.rieno.gadgetsandgizmos.lib.client.ui`
+
+`GuiCanvasTransform.fit(canvasWidth, canvasHeight, viewportWidth, viewportHeight, padding)` centres a painted canvas and reduces its scale without enlarging source pixels. The overload with `preferredScale` allows uniform enlargement up to that scale. Dimensions/scale must be positive. Apply `x`, `y` and `scale` to the rendering pose; `localX`/`localY` map pointer input back, and `screenX`/`screenY` map controls to viewport coordinates.
+
+`ListScrollState` provides fixed-row pixel scrolling, partial rows, clamped thumb fractions and `ensureVisible` for inline editors. Configure count, row height and viewport height before drawing or changing the list.
+
+`PaintedListModal<T>` accepts host panel/row `GuiTextureRegion` artwork, validated `Appearance`/`Layout`/`Colors`, labels/tooltips and selection/close callbacks. `setEntries` snapshots entries and clamps the current position; `resetScroll` starts a new view. It shares canvas fitting, clipping, wheel/drag scrolling and Page Up/Down/Home/End navigation. Gaps and clipped row portions cannot select entries. Outside clicks, the close button and Escape invoke the host callback. `screenBounds` supplies recipe-viewer exclusion bounds. Render after ordinary controls and consume their input while the modal is open.
+
+`GuiScrollbar(track, thumb)` draws supplied texture regions. `configure(x, y, width, height, maximum, value)` retains the thumb aspect ratio; the overload with `thumbHeight` uses an explicit clamped size for proportional scrolling. `mouseClicked`, `mouseDragged` and `mouseReleased` report handled input; read `value()`/`fraction()` afterward. Track clicks centre the thumb; drags preserve the grab point. `reset()` clears value/drag state. Texture scrollbars show only the track for an empty range.
+
+`GuiScrollbar(trackColor, thumbColor)` creates a solid scrollbar with the same interaction model. `render(graphics, trackColor, thumbColor)` can apply a live theme. Solid scrollbars hide when their range is empty.
+
+`GuiDropdownControl.drawContents` supplies selected-value and arrow-compartment drawing inside a host's themed frame. `layout` exposes their bounds; measured text is shortened before the arrow. Rendering restores the caller's pose. `CompactCheckbox` fits a vanilla checkbox sprite, at most ten pixels, and centred label within its bounds; a supplier/callback owns state and native button input/narration remains available.
+
+`GuiControlPreviews.drawBooleanSwitch` aligns a scaled boolean switch to a row's right edge. `drawFittedText` fits left/centred labels inside an existing painted control without adding a background. Invalid scales or empty destinations draw nothing. `RasterRectangles.circle` and `rounded` emit nonoverlapping integer rectangles to a `Sink`, merging identical adjacent scanlines without changing coverage. Hosts supply colour, depth, buffers and projection.
+
+Package: `com.rieno.gadgetsandgizmos.lib.client.render`
+
+`GuiTextureRegion.drawFitted` uniformly fits the complete source region while retaining its aspect ratio. `drawHorizontallyTiled(..., leftWidth, rightWidth)` retains source-pixel end caps, scales strips from the destination height and repeats/crops the middle. Caps must leave a nonempty middle and fit the destination.
+
+Use `GuiPoseScissor.push(graphics, left, top, right, bottom)` in try-with-resources for transformed canvases. It transforms all four corners to screen coordinates, flushes before clip changes and restores the previous clip even on failure. `bounds(matrix, ...)` exposes the rounded screen rectangle. Translation, scaling, mirroring and rotation retain aligned rendering/input; Minecraft GUI scissor inputs are already screen-space.
+
+`lib.client.GuiViewportScale.apply(preferred)` temporarily updates calculated GUI dimensions, screen/layers and mouse scaling without rewriting the saved GUI-scale option or resizing world render targets. Restore the player's original option when the host closes. Actual framebuffer changes retain normal Minecraft resizing.
+
+`ColorPickerModal.renderTextured` accepts a panel and cropped action sprites through validated `TextureAppearance`, `TextureLayout` and `Region` values. Rendering and input share one centred/scaled transform and flushed foreground layer. Existing `render`, `renderStyled`, `Chrome` and `Appearance` retain their behaviour; HSV/alpha hex input and callbacks are shared.
+
+### Help and documentation
+
+Package: `com.rieno.gadgetsandgizmos.lib.client.ui`
+
+`ShortcutBanner.Shortcut` pairs key/mouse text with a translated action. `layout` wraps hints into immutable lines and exposes required strip height; reserve it before `render`. `ShortcutsModal` presents immutable shortcut entries in responsive two-column cards, falling back to one column in narrow windows. An additive constructor accepts contextual/complete catalogues with Contextual/All tabs; mouse and Tab switch them. The modal owns scrolling, drag and keyboard input while open. `HelpModalStyle` supplies host styling.
+
+`ViewportHelpButtons.render`/`hit` place keyboard/book controls at the viewport bottom, returning `SHORTCUTS`, `DOCUMENTATION` or null. Availability-aware overloads hide documentation controls and their hitboxes when no documentation exists. Existing overloads remain compatible.
+
+`HelpModalAppearance(panel, headerHeight, footerHeight, titleColor, footerColor, preferredScale)` uses one complete `GuiTextureRegion` and its original coordinates. `transform(width, height)` exposes uniform fitting and `Region` describes native panel rectangles. `ShortcutsModal.withAppearance(TextureAppearance)` uses full entry textures with their painted divider. `DocumentationModal.withAppearance(TextureAppearance)` uses full page/navigation textures and a validated layout for pages, content, heading, status, Back, Reload and footer. Passing null restores default colours. Constructors and default appearances remain supported.
+
+`DocumentationModal.TextureAppearance` also accepts a separate `actionButton` between `selectedButton` and `layout` for Back/Refresh. Match those layout regions to that texture's aspect ratio; the compatible four-argument constructor uses the ordinary page texture for actions.
+
+`DocumentationModal` accepts a `DocumentationSource`, external-link callback and optional translated `Labels`. It supplies a Pages sidebar, back history, refresh, section anchors, vertical scrolling and horizontal scrolling for wide tables. Forward input on the client thread and call `close()` to release textures and ignore outstanding requests.
+
+The reader renders headings, formatting, links, nested lists, quotes, code, images, rules, tables, tasks, footnotes and collapsible details. Web failures show stale/offline state or an unavailable state with Refresh. I/O/image decoding run away from the game thread; texture creation/disposal run on it. Parser/HTML dependencies are bundled through NeoForge Jar-in-Jar.
+
+### Colour effect rendering
+
+Package: `com.rieno.gadgetsandgizmos.lib.client.render`
+
+`lib.client.render.ColorEffectSurfaceRenderer.render` draws the preset on a local XY model surface, with Y down and the visible face toward negative Z. SOLID/GRADIENT/CYCLE share preset sampling; DEFAULT leaves the underlying model visible. Geometry is opaque, emissive, depth-tested/depth-writing and back-face culled. Invalid dimensions draw nothing. The host owns model placement/bounds and item renderer registration. `SoftParticleRenderTypes.additiveParticleSheet()` supplies additive atlas particles without changing sprite light calculation; plume consumers retain their own rendering policy.
+
+Package: `com.rieno.gadgetsandgizmos.lib.client.tooltip`
+
+`ClientColorEffectTooltip` renders a saved preset, mode, animation and blending state, with a Shift ingredient grid. Common item implementations return `ColorEffectTooltip` without importing its client renderer.
+
+### Fluid tank rendering
+
+Package: `com.rieno.gadgetsandgizmos.lib.client.render`
+
+`FluidTankLayerLayout.layout(storage, capacity, fillFraction)` returns nonempty fluid layers as normalised interior heights using their proportions and shared animated fill. Dense fluids settle below lighter ones; gases collect at the ceiling. It never changes stored fluid/components.
+
+`MultiFluidTankRenderer` extends Create's tank renderer for `IndependentFluidContainer`. Each layer uses its normal texture, tint, light and translucency within native bounds/fill animation. Plain tanks and boiler gauges retain Create rendering. Extend `renderSafe` or `renderLayer` for content decoration/effects.
+
+### Dock approach editing
+
+`DockingApproachLanes` builds a connector-aligned primary track and one outward lane by default. It supplies paired insertion/removal, lane resizing, endpoint direction changes and legacy preparation. Primary movement can be constrained to the connector facing axis; whole-lane translation affects only the selected lane. Point changes propagate to corresponding outer-lane controls.
+
+Overloads accepting `List<DockingApproachAxis>` constrain existing sightline crossings to their own axes and allow other controls to move in 3D. Propagated outer controls respect their own crossings. `prepare(..., authored)` retains confirmed freeform controls. `connected(lanes, up)` uses Create `BezierConnection` geometry for staggered splits before the berth row and merges after it, preserving directed bypasses and reserving network capacity for generated connections.
+
+Package: `com.rieno.gadgetsandgizmos.lib.client.render`
+
+`WaypointSplineEditor` accepts detached `Route` controls, an `EditSink` and per-route `EditPolicy`. Default schedule controls retain fixed endpoints and existing interaction rules. Policies opt into endpoint movement/scrolling, topology edits, branching, duplication, snapping, priorities, colours, selection and tooltips. `pick(origin, direction, branchModifier)` returns deterministic `Selection`; `setToolbar` displays host shortcut labels. Forward mouse scrolling and GUI rendering through their client hooks.
+
+`EditAction.BRANCH` retains its source and publishes a new end when Alt-drag is released. DUPLICATE and `canDuplicate`, `addWithSprint`, `removeWithSprint`, `canSelect`/`onSelect` let content choose dock-specific editing controls. `onRouteScroll`/`routeTooltip` also handle curve selections; single-point routes can represent crossing handles. `setWorldRenderer` supplies drag-preview splines to the owner. `WaypointSplineRenderer.RouteVisual` supports per-control colours and retains its original constructor.
+
+Hosts own visibility, packet validation, save/confirm/reset operations and labels. The addon marks Enter green and Exit red and confirms the validated network before server use. Its Reset Approach clears saved and active/queued control. [SplineModelRenderer](#visibility-and-retained-rendering) supplies shared model-based lane presentation.
+
 ### Camera scenes and controls
 
 Package: `com.rieno.gadgetsandgizmos.lib.client.view`
@@ -815,6 +1233,18 @@ Package: `com.rieno.gadgetsandgizmos.lib.client.view`
 `ViewControlPanel.Canvas.layer(index)` defaults to the original canvas. `ProjectedViewControlCanvas` supplies separate foreground depths and keeps its original constructor/accessors. `ViewFeedGrid` clips each viewfinder to its image, excluding headers and letterboxing. `ViewfinderOverlay.render(...)` draws camcorder brackets, a rule-of-thirds grid and reticle, with independent status-text insets. Compact feeds suppress labels that cannot fit while retaining their framing.
 
 `RemoteViewKeys` supplies configurable exit, flashlight, raycast, frame, grid and `INTERACT` actions under Camera Controls. Flashlight, frame, grid and interact begin unbound. Keyboard/mouse handling uses the player's assignments; Escape remains an exit fallback. `RemoteViewHud` shows bindings and hit feedback. Frame/grid preferences persist in `gadgetsngizmos-camera-client.toml`.
+
+Packages: `com.rieno.gadgetsandgizmos.lib.client.view`, `com.rieno.gadgetsandgizmos.lib.view`
+
+`ViewSceneRenderer.drawVisible` gates world-feed updates on surface visibility. Existing `request`, `draw` and `drawFitted` remain explicit visible-consumer methods for GUIs. Projected GUI owners stop their offscreen GUI refresh when hidden.
+
+`ViewSceneRequests.record(runnable)` records feeds drawn by a cached GUI frame. Call `refresh()` each player frame while that surface is visible so camera cadence remains independent of GUI raster cadence. A new recorded frame replaces old demand. `retain()` keeps existing attachments alive without requesting captures.
+
+`ViewRefreshBudget.allowance(now, sourceCount, refreshRate)` measures rolling player-frame intervals and allocates enough captures for configured source cadence; `reset()` clears session timing. `ViewRefreshSchedule.deadline()` supports oldest-first scheduling. Visible-feed resolution/refresh settings remain unchanged, including when player frame rates fall.
+
+`ViewfinderPreferences` retains per-`ViewReference` `Settings(frame, grid)`, serialises lists for client config and skips malformed entries independently. `lib.config.ViewfinderConfig.frame(source)`, `grid(source)`, `toggleFrame(source)` and `toggleGrid(source)` save source overrides; global fields/no-argument methods remain defaults. Null-source toggles do nothing.
+
+Bind `ViewControlPanel.setSource(reference)` before rendering. Source changes release old drag input. ACC feeds, CCTV cells and remote-view HUD/keys use the same per-camera preferences.
 
 ### Remote view sources and interaction
 
@@ -850,6 +1280,22 @@ Package: `com.rieno.gadgetsandgizmos.lib.client.tablet`
 
 Register renderers through `TabletAppClientRegistry` during client setup. Registration is synchronized and conflict-strict, with no replace or snapshot method. `renderer(appId)` returns `null` when none is registered; the consuming host decides any fallback presentation. `ownsAppSurface()` tells that host whether the renderer owns the complete app area beneath host chrome.
 
+Package: `com.rieno.gadgetsandgizmos.lib.client.tablet`
+
+`FluidGaugeLayout.contents(ListTag)` reads `Id`/`Amount` rows into immutable `FluidAmount` records, combining duplicate IDs with safe long sums and sorting amount-descending/ID ties. Invalid, empty or nonpositive entries are omitted. `segments(contents, capacity, width)` returns contiguous proportional pixel segments with a shared capacity and no forced per-fluid minimum; very small fluids remain available to tooltips even at zero rendered width. Over-capacity totals retain proportions inside a full bar.
+
+`TabletResourceGauge.fluids` draws one frame and per-fluid textured/tinted segments; outer dimensions include the one-pixel frame. Single-fluid/FE methods remain supported.
+
+`TabletSelectDropdown` supplies a single-choice control shared by projected/opened apps. Process its mouse/key events before underlying controls. `TabletAppClientUi.inventory()` defaults null and optionally exposes `TabletMenuInventory(menu, left, top)`. `renderBackgrounds(graphics)` draws active slot backgrounds; Minecraft container-screen rendering/input retain item stacks and cursor synchronisation. Use `lib.tablet.TabletInventoryLayout` for matching menu/renderer coordinates.
+
+### Following sounds
+
+Package: `com.rieno.gadgetsandgizmos.lib.client.sound`
+
+`FollowingSoundInstance` accepts sound/category/volume/pitch/looping, an initial world position and a position supplier. Null/non-finite positions stop playback. `onSubLevel` resolves a local point through current body poses, rotation and nested projection each sound tick without restarting the sound.
+
+An initially missing body snapshot has a twenty-tick grace period at the supplied position. A previously resolved body disappearing or a client-level change ends playback. The host owns playback IDs and SoundManager start/stop lifecycle.
+
 ## ACC graph extensions
 
 Package: `com.rieno.gadgetsandgizmos.lib.graph`
@@ -878,6 +1324,16 @@ GraphApi.runtimes().register(nodeId.toString(), (ctx, inputs) -> Map.of(
 `GraphNodeDefinition` describes the editor category, typed ports and persistent-state requirement. A null/blank ID is rejected, a null/blank category becomes `core`, and port maps are immutable copies. The class does not enforce resource-location syntax or namespacing; callers must supply a stable namespaced string.
 
 Both process-global registries are synchronized and have no unregister or replacement API. Definition registration keeps an equal existing value and rejects a non-equal duplicate. Runtime registration accepts a duplicate only when it is the exact same executor object. `GraphNodeExecutor` itself does not normalize null outputs, copy inputs or isolate exceptions; the owning host runtime defines that execution boundary.
+
+### Variable types and dynamic ports
+
+Package: `com.rieno.gadgetsandgizmos.lib.graph`
+
+`GraphVariableTypes.options(registry)` retains Boolean, Integer, Float, String, Direction, Frequency, Target, List and Map, adds `Color` and `Any`, and includes other published data port types. Execution types are excluded; Number retains Integer/Float choices. Registry additions appear on the next query.
+
+`normalize(id, choices)` accepts legacy Number as Float and defaults invalid IDs to Boolean. `graphType` maps Integer/Float to Number; `storageType` also retains `Color`'s numeric representation. `defaultInput`, `inputValue` and `valueTag` handle scalar literals and copied structured payloads using the existing Type/Payload envelope. Preserve an already typed Any envelope. `putOptions` updates Type choices without discarding other input options.
+
+`GraphDynamicPortSchema.resolveInlinePorts(base, fields)` restores retained nested MAP outputs in parent order. Each `InlinePort(source, type)` describes a child; missing parents, cycles, scalar parents and execution fields are excluded. Get Data preview comparisons ignore presentation-only output changes, retaining authoritative server snapshots while breakouts are added or reordered.
 
 ### Values and services
 
@@ -921,6 +1377,12 @@ The deprecated raw `services()` map is an empty compatibility method. Do not bui
 
 `SourcedGraphCatalog.merge(client, server, id, name)` builds a sorted catalogue retaining CLIENT/SERVER identity and `[C]` / `[S]` labels. Equal IDs on different sides remain distinct.
 
+`GraphTargetSelection.resolveBinding(saved, runtimeType, runtimePayload)` returns a defensive copy of the current runtime target, including an explicitly empty failed lookup. Target maps select their first ordered target through `ControllerTargetMap`; absent values and scalar defaults preserve the saved binding. Portable references need no block position. Failed runtime lookups release prior bindings.
+
+`resolveDefaultBinding(saved, type, payload)` handles unwired picker defaults which contain only a target ID by resolving them against the complete saved selection. Runtime wires continue using `resolveBinding`, where explicit empty values clear selection. Display ownership and source filtering should use the same effective binding as data access.
+
+`lib.graph.render.GraphEdgePan(margin, pixelsPerSecond)` samples frame-independent scrolling through `sample(active, mouseX, mouseY, left, top, right, bottom, nowNanos)`. Supply canvas-local coordinates once per frame. The returned `Offset` contains screen-pixel movement; use `GraphViewport.graphDistance` to compensate dragged content. Inactive gestures/blocked overlays reset timing, edge movement ramps smoothly, and long-frame movement is bounded.
+
 ### Logic, counters and collections
 
 `GraphLogic` supplies pure `xor`, `nor`, `nand` and `xnor`. `srLatch(current, set, reset)` retains the current value when idle, sets on Set and clears on Reset, with Reset winning simultaneous boolean inputs. Hosts own state, initialization, execution order and persistence. Separate execution pulses are handled in order; the ACC starts false and emits Exec after every accepted Set/Reset pulse.
@@ -943,13 +1405,51 @@ Package: `com.rieno.gadgetsandgizmos.lib.graph.math`
 
 `degrees_to_radians` and `radians_to_degrees` provide independent scalar `angle:number` and recursive `angles:map` ports. Scalar defaults are zero; negative values and multiple turns remain unwrapped. Existing map IDs/connections remain supported. Valid is false if either conversion contains a non-finite value or result. `MathGraphValues.convertAngle(double, boolean)` returns a numeric GraphValue and rejects non-finite inputs/results; `convertAngles` uses it recursively. Converting Angle to degrees retains its 3D magnitude rather than producing a horizontal heading.
 
+### Configurable math nodes
+
+Package: `com.rieno.gadgetsandgizmos.lib.graph.math`
+
+`AngleConversionNode.node(namespace)` is also published through `MathGraphNodes.nodes(namespace)` as `convert_angle` in the owning namespace. `Format`, `inputs`, `outputs`, `defaults` and `execute` supply reusable schemas/conversion for radians, degrees, turns, gradians, axis-angle, ZXZ Euler, XYZ Tait-Bryan and XYZW quaternion.
+
+`GraphExecutionContext.configuration(key)` supplies saved configuration separately from wired inputs; its default returns unavailable for existing hosts. Configuration keys are `InputAngleType` and `OutputAngleType`; default conversion is radians to degrees.
+
+Scalar Angle and optional Angles map inputs convert independently, retaining sign, multiple turns, keys, nested collections and nonnumeric values. Axis is an XYZ map defaulting to +X when constructing a rotation. Axis-angle has separate Axis/Angle ports. Euler/Tait-Bryan components use radians and retain XYZ aliases. Rotation-to-scalar results use the shortest angle and its axis. Invalid inputs produce typed empty outputs and Valid false.
+
+`supersedes(type)` identifies ten legacy converters which a host may hide from its palette. Their definitions, executors, schemas, IDs and saved graphs remain available. Browser `GadgetsGraphNodes.configureLibraryVisibility` honors `hiddenFromLibrary` while retaining ID lookup; independent input/output schema variants support separate format selectors.
+
+`UnitConversionNode.node(namespace)` is published through `MathGraphNodes` as `convert_unit`. Its ordinary wireable selectors are `unit_type`, `input_unit` and `output_unit`, defaulting to time, ticks and seconds. Numeric value input/output and boolean Valid retain stable schemas; invalid combinations clear value to zero and Valid to false.
+
+`synchronize(data)` refreshes dropdown metadata and retains compatible selections; category changes replace incompatible selections with category defaults. `inputOptions(data, port)` resolves choices for older/external graphs. `addWebMetadata(nodeJson)` exports dependent choices/defaults and conversion factors. Browser `synchronizeInputOptions` returns detached updated data; `convertUnit` computes previews. `InputOptionLabels` and `GadgetsGraphNodes.inputOptionLabel` supply readable labels without changing serialised IDs.
+
+Power choices are hidden from node menus/browser metadata when Power Grid is absent. Retained saved selections remain intact but evaluate with Valid false. Power conversions add Voltage (V) and Duration (s), both defaulting to 1. Explicit availability/ratio overloads support other hosts. Browser electrical metadata retains dimensional exponents and resolved FE factors.
+
+### String operations
+
+Package: `com.rieno.gadgetsandgizmos.lib.graph`
+
+`GraphStringOperations` contains game-independent text operations returning immutable lists.
+
+| API | Contract |
+| --- | --- |
+| `SplitMode.optionIds()` | Stable choices `Delimiter`, then `Regex` |
+| `SplitMode.fromId(id)` | Case-insensitive; missing/unknown selections use Delimiter |
+| `split(input, separator, mode)` | Literal pieces in Delimiter mode; complete regex matches in Regex mode |
+| `splitLiteral(input, delimiter, splitEmptyDelimiter)` | Preserves leading, repeated and trailing empty pieces; an empty delimiter retains the whole input unless code-point splitting is requested |
+| `regexMatches(input, pattern, includeGroups)` | Collects every Java regex match; when enabled, appends its groups in numeric order after each complete match |
+
+Null input becomes empty text. Null/empty regex patterns use `.*`; invalid patterns return an empty list. Unmatched groups become empty strings. Zero-width matches follow Java match advancement. Regex mode selects matches rather than treating them as separators.
+
+The addon retains Split String/Regex node IDs and ports. Split String adds a `mode` input defaulting to Delimiter; its existing `delimiter` input supplies the separator or pattern. Regex returns every match and capture.
+
 ### Runtime state and ownership
 
-`GraphSaveState.mergeVariables(live, saved, copy)` retains live values and types for names in both maps, supplies defaults for new names and leaves removed names absent. Call on the owning server thread before Save/Apply. `retain(values, keep, copy)` detaches only selected runtime slots; hosts choose variables and opt-in counters while keeping personal scopes separate.
+`GraphSaveState.mergeVariables(live, saved, copy)` retains live values and types for names in both maps, supplies defaults for new names and leaves removed names absent. Call on the owning server thread before Save/Apply. `retain(values, keep, copy)` detaches only selected runtime slots; hosts choose retained variables and opt-in counters.
 
-`GraphPlayerScopePlan.analyze(..., personalSource)` scopes UI dependencies reached from personal sources or interaction and individually reachable action nodes. Observing shared values or adding action consumers does not make producer ancestors personal. The original overload remains available. `PlayerScopedMap` reads/merged entries honour the current personal-key predicate; stale restored personal values cannot shadow newly shared keys, but remain available if they become personal before pruning.
+For hosts explicitly using personal scopes, `GraphPlayerScopePlan.analyze(..., personalSource)` scopes UI dependencies reached from personal sources or interaction and individually reachable action nodes. Observing shared values or adding action consumers does not make producer ancestors personal. The original overload remains available. `PlayerScopedMap` reads/merged entries honour the current personal-key predicate; stale restored personal values cannot shadow newly shared keys, but remain available if they become personal before pruning.
 
 `GraphEvaluationCache<K, V>(Supplier<?> context)` discards cached ports on context changes, including transitions to and from null. Use it when execution can change player ownership.
+
+`GraphSharedState.mergeLegacy(shared, overlays)` recovers agreeing legacy overlay values while preserving authoritative shared values. Conflicting legacy-only values are omitted. A host can keep all execution state in one map backed by `GraphEvaluationState`. In the addon, variables, counters and flow state are shared; HUD observation is read-only. `GraphInteractionOutputs` and `InteractionContext` retain the triggering player on each interaction independently of state ownership. Legacy personal-scope helpers remain available to other hosts.
 
 ### Document snapshots and website catalogues
 
@@ -1060,6 +1560,14 @@ Normal source registration rejects a second entry for the same block even when t
 
 `ShipInformationDisplayModes` contains `passenger_information/running_text`, the default `passenger_information/detailed_with_schedule`, `train_destination/simple`, `train_destination/extended`, `train_destination/detailed`, `platform/running_text`, `platform/table`, `platform/focus`, `departure_board/table`, `static_text/simple_text` and `static_text/rich_text`. Use `ids`, `contains`, `normalize`, `label` and `isStaticText` rather than copying strings. `requiresActiveService(...)` is false only for static text. `isAvailable(...)` accepts static text unconditionally and otherwise requires both an active schedule and a present pilot. Null and unknown modes normalize to the default.
 
+### Display Link input
+
+Package: `com.rieno.gadgetsandgizmos.lib.display`
+
+`DisplayLinkData.capture(context, line, text)` retains the actual sanitised Create transfer without invoking its source again. `read(link)` returns an immutable snapshot; `lines(link)` can fall back to older ComputerCraft text. Snapshots retain sender UUID, source/link positions, source name/type, target line, update tick and sequence. `toTag`/`fromTag` persist up to 64 lines of 512 characters.
+
+`DisplayLinkInbox` retains up to 64 independent senders through `accept`, `streams`, `save`, `load` and `removeIf`. `schemaRevision` changes only with section metadata. `layout()` supplies stable sender sections through `GraphTargetPortLayout`; `read(senderId, field)` returns text, lines, parsed value, counts, source metadata, tick or sequence. A completely numeric first line becomes a number; other text stays a string. The owning host dispatches the execution port when accepting a transfer.
+
 ### HUD controls and canvases
 
 `HudStyleCatalog` supplies six `ControlStyle` looks: Material Filled/Outlined, Neumorphic Raised/Inset and Skeuomorphic Beveled/Glass. It also supplies 14 `ProgressStyle` looks, stable IDs/labels, saved-style migration, switch/checkbox shape normalization and safe range normalization through `amount`. Old style IDs map to current styles and are omitted from designer options.
@@ -1101,6 +1609,10 @@ ScmControlModeRegistry.register(new ScmControlMode() {
 `ScmBuiltinControlModes` exposes the built-in IDs. Built-in IDs serialize as bare paths while external IDs remain namespaced. `ScmFlightBehavior` owns `direct_vector` and `prefer_ship_direction`; blank and unknown values become `DIRECT_VECTOR`. `ControlInput` finite-sanitizes and unit-normalizes forward/up/right/path directions, using `+Z`, `+Y`, `forward × up`, target-minus-position and then forward fallbacks as needed, and clamps non-negative limits. `ControlOutput` sanitizes force/torque, clamps upright stabilization to `[0, 1]` and drive direction to `[-1, 1]`.
 
 Airship mode supplies three-dimensional movement and gravity support. Plane, Ground/Sea and articulated/IK helpers provide their respective navigation demands when enabled by the host. Mode availability and addon content registration remain separate.
+
+`ScmControlMode.navigate(input, headingDirection)` adds heading separate from positional correction; its default delegates to the original method. Built-in airship control uses `input.pathDirection` for thrust/lateral correction and the separate tangent for yaw, slowing while turning. Pass craft forward/up independently of a tracked connector's position/velocity. The five-argument `ScmControlPriority.navigationOwnsYaw` retains navigation yaw through the final spline leg; connector alignment belongs to the subsequent docking command. `ScmHeadingControl.yawError` stabilizes near-opposite heading choices while retaining normal damping.
+
+`ScmVehicleClassifier.isGroundRunningGear(blockPath)` recognises road wheels, wheel mounts and track sprockets. Gantry wheels, cogwheels, flywheels, water/steering wheels and tools do not choose ground controls. Explicit vehicle selections take precedence.
 
 ### Targets and probes
 
@@ -1159,6 +1671,20 @@ The four-argument `create(...)` overload rejects a null target through `List.of(
 
 `ScmArticulatedFlightControl.requests` dissipates relative transverse motion and all-axis joint rotation using reduced inertia while preserving collective rigid-body rotation. Reaction targets remain within opposing provider capacities and joints remain free. Redistribution stops when error stops improving; authority solves start from proven component bounds.
 
+`lib.scm.ScmDockingOrientation.alignmentError(facing, up, targetFacing, targetUp)` returns one shortest complete axis-angle orientation error. Apply host damping/torque limits instead of competing facing/up corrections.
+
+### Retained attitude targets
+
+`ScmAngleControl` supplies Free/Angle modes, `Axis`, `Reference`, `Hold` and `Feedback`. Missing/unknown modes use Free; missing/unknown references use North Relative. Pitch limits are plus/minus 90 degrees and yaw/roll plus/minus 360. Positive pitch raises the nose, positive yaw turns left from north, and positive roll lowers the right side. Equivalent full turns use the same shortest orientation error.
+
+`capture(axis, targetDegrees, reference, bodyRotation, frame)` returns a command-owned Hold. Body rotation/angular velocity are world-space and `frame` supplies craft mounting orientation. Current Vector copies the authored craft orientation once, then applies its signed angle in that retained frame; each new pulse captures a new Hold. North Relative keeps world north/up semantics. Other axes remain free.
+
+Call `Hold.sample(bodyRotation, frame, angularVelocity)` sequentially on its owning thread. It returns a world correction axis and error/rate in radians, retaining Euler branch continuity through half-turn boundaries and vertical overshoot. `Feedback.acceleration` uses live adaptive authority without damping unrelated axes; `reached` tests angle/rate tolerances. Existing stateless sample methods remain.
+
+`Hold.toTag()` copies reference, axis, bounded target, captured quaternion and prior branch. `Hold.fromTag` returns Optional, rejects malformed/non-finite rotations/angles and leaves missing legacy state unavailable. Persist with the command; never recapture during feedback/completion checks.
+
+`ScmCommandRouting.supersededByMotionHold(incoming, incomingAngleHold, active, activeAngleHold)` replaces prior rotations on the same craft axis when either owns an angle hold, including directional aliases. Other-axis holds and hover/translation continue. Free inputs compose when neither is an angle hold. Remove superseded active/last-issued/completed state before retaining a pulse. The two-string overload keeps its prior behaviour.
+
 ### Motion damping and command routing
 
 `ScmMotionDamping.stop(velocity, angularVelocity, strength)` returns opposing linear/angular acceleration in the caller's shared frame. `stopLinear(velocity, strength)` opposes only linear movement. `holdYaw(angularVelocity, up, strength)` damps only rotation about the normalized yaw axis; `yawRate` returns its signed rate in radians per second. The captured-heading `holdYaw` overload and `yawError(currentForward, targetForward, up)` remain available for hosts that retain a target direction; `yawError` projects directions onto the yaw plane and returns the shortest signed radian error.
@@ -1170,6 +1696,8 @@ The additive `stopLinear(..., tickSeconds)` and `holdYaw(..., tickSeconds)` over
 `ScmCommandRouting.supersededByMotionHold(incoming, active)` replaces movement commands during Brake while preserving hover, attitude and rotation controls. New movement replaces a settled Brake; yaw/pan replaces Hold Yaw. `isMotionStop(type)` identifies Brake, Hold Yaw and Decelerate. `usesRecoveryStrength(type)` identifies those controls plus Hover and Stabilize.
 
 `activeActions(type, completed, actions)` returns an immutable selection without mutating the supplied set. Completed Brake/Decelerate release scalar outputs; completed Hold Yaw keeps action groups available for residual counter-torque. `isActiveManualControl(type, amount, strength, completed)` releases manual priority when a motion stop completes; the original overload remains. A settled Brake retains SCM gravity support with zero braking force, while explicit Stop Ship Control releases control. The host retains hover, attitude and movement state independently.
+
+`ScmHoverControl.descentRecovery` arrests only falling motion opposite gravity support; `verticalRecovery` arrests rising/falling motion along that axis. Both preserve transverse motion, use strength-selected recovery and capture no altitude. The addon supplies full gravity compensation for enabled Hover; Strength controls recovery/default leveling and zero disables it. Explicit movement/attitude commands retain priority and explicit Stabilize keeps its own strength. `ScmAdaptiveStateModel.authority` resolves feasible acceleration below full actuator capacity so small trims retain nonzero feedback.
 
 ### Native buoyancy and permissions
 
@@ -1191,11 +1719,39 @@ Claim every active tick and gate output writes on `ClaimResult.granted()`. `owne
 
 `ScmControlProbeRegistry` and `ScmControlModeRegistry` are separate. A mode decides navigation demand; a probe describes one reversible physical control.
 
+### Ship doors
+
+Package: `com.rieno.gadgetsandgizmos.lib.scm`
+
+`ShipDoorApi.discover(root, bodies, forward, up)` classifies loaded exterior entrances using only the ship's structural bodies. Directions are ship-relative: NORTH forward, SOUTH aft, EAST `forward.cross(up)`, WEST left. Movement does not change those labels. `Side` masks remain NORTH=1, SOUTH=2, EAST=4, WEST=8 and `allMask()`=15. `side` rejects invalid/vertical-only directions.
+
+`exteriorFacing(view, pos, min, max)` uses occupied bounds and air-space checks, treating non-air/open doors as room boundaries and excluding interior doors. Open-deck doors with air on both sides need a clear outward and obstructed inward normal. Unloaded spaces or searches exceeding 65,536 blocks remain unclassified.
+
+Discovery recognises loaded plot chunks, doors, trapdoors, fence gates and compatible/tagged door/gate/hatch states with boolean `open`/`opened` and direction `facing`. Upper vanilla-style halves are excluded. `setOpen` uses native `DoorBlock` operation for paired/animated doors and normal server state updates for compatible blocks. Unavailable bodies return false; a removed door needs no further operation and returns true.
+
+Register a `DoorAdapter` during common initialisation for custom multiblock/animated protocols. `supports`, `root`, `facing` and `setOpen` define operation; first matching registration wins. Scope support to the owning mod's blocks. Discovery never forces plot/chunk loads.
+
+`ShipDoorControl.replace(mapped)` retains discovery. `apply(level, mask)` closes old selections before opening new ones; `close(level)` closes managed entrances and `close(level, mask)` recovers a saved selection. Unavailable closures stay pending. The host opens doors only after physical reciprocal docking and closes them before connector release, including resumed/manual/scheduled undocking.
+
 ## Shipping
 
 Package: `com.rieno.gadgetsandgizmos.lib.shipping`
 
+### Explicit logistics and fuel
+
+Package: `com.rieno.gadgetsandgizmos.lib.shipping`
+
+`LogisticsBindings` stores independent Items, Fluids, Fuel, Energy and Fuel Consumer groups. Endpoints retain SubLevel identity, position and optional capability face, serialise to NBT and accept host access/membership filtering. They never enter control allocation. The addon uses explicit groups; its former proximity-based stock routing/named logistics-run workflow is retired. The `ShipLogisticsRun` value API remains available to consumers.
+
+`FuelBurnTracker<K>` measures depletion per resource key. Call `sample` before routing and `baseline` afterward; reset on topology changes. `recordConsumption` accounts for fuel consumed immediately during delivery. Refilling/redistribution do not appear as burn. `remainingTicks` combines measured rates, host estimates and required resource keys; the first exhausted required supply limits endurance without summing incompatible FE/item/fluid units. Measurements restart on reload. The addon uses a 600-tick window and travel reserve.
+
+`lib.create.CreateFuelConsumers.expand` resolves steam engines to boiler/burner consumers; `burnerInput` uses native validated/simulated fuel insertion. `burnTicks` follows Create data maps, legacy fuel tags and furnace fallback. `lib.inventory.ResourceRouting.consumerAccess` selects furnace fuel faces; `demand` computes signed amounts for strict/exact cargo thresholds. Delivery rotates/shares supply across consumers and validates accepted inputs. See [physical routing/storage contracts](#connected-storage-and-container-automation).
+
+Native connector views expose mapped pools only across a loaded, locked physical connection. The addon completes refuelling when mapped Fuel storage is full; empty streaming buffers cannot hold a schedule forever. Usable fuel fills reserves before cargo on Any connectors; unrelated cargo does not contribute to endurance. These choices remain addon policy.
+
 ### Logistics runs
+
+`ShipLogisticsRun` remains a reusable value API. The addon now uses explicit Items, Fluids, Fuel, Energy and Fuel Consumer bindings instead of its former logistics-run/proximity workflow; see [explicit logistics and fuel](#explicit-logistics-and-fuel).
 
 `ShipLogisticsRun` is the immutable persistent model for named `ITEM`, `FLUID`, `ENERGY` and `FUEL` runs. `ResourceType` exposes ID/label/ARGB colour as item/Item/`0xFF55D6FF`, fluid/Fluid/`0xFF4A8DFF`, energy/FE/`0xFFFFD54F` and fuel/Fuel/`0xFFFF8A3D`. A null run ID becomes a random UUID, a blank name becomes `<Resource label> Run` and names are capped at 64 characters. Each `Endpoint` stores a SubLevel UUID and internal block position; null values normalize to the all-zero root UUID and zero position. Endpoints are deduplicated, sorted by UUID string then packed position and copied.
 
@@ -1234,6 +1790,22 @@ An `ownedDock` receives ownership preference only when that exact `DockSlot` is 
 
 Call `release(RequestKey)` for one channel and `release(UUID)` only when every channel owned by that vessel should be removed. Call `removeDock(...)` when a dock disappears. `shutdown(server)` clears state and rejects later work; `finishShutdown(server)` removes the weak server instance after stop.
 
+Package: `com.rieno.gadgetsandgizmos.lib.shipping`
+
+`ShipDockScheduler.AccessReport(reachable, exitDistance, approachDistance, blocker)` describes measured berth access for a particular vessel. `requestPreferred` and tick-based `request(..., access)` overloads accept per-slot reports. Reachable free berths nearest the exit fill first; inaccessible retained requests prefer reachable alternatives. Physical occupancy stays authoritative, committed assignments survive temporary access failures, and an inaccessible slot for one hull can remain available to a smaller hull. Legacy overloads retain prior ordering without reports. `accessReports(dockId)` returns detached feedback by requester/slot.
+
+`reservations(dockId, gameTime)` returns immutable granted/occupied berth snapshots with owner, slot, vessel envelope and commitment. Queued candidates are excluded; expired/released ownership is removed. `VesselEnvelope.dockingBounds(connectorTip, outward)` projects conservative upright berth bounds for forecasts.
+
+`tryRetainClearance`, `retainClearance`, `releaseClearance` and `clearanceObstacles` manage physical manoeuvre ownership separately from navigation leases. Releasing a request does not release physical clearance. Heartbeat with the same monotonic game tick as scheduler requests. Overlapping manoeuvres wait while independent connectors remain usable.
+
+`reconcileOccupiedClearance(previousOwner, owner, occupiedSlot, occupiedBounds, gameTime)` atomically replaces obsolete ownership with a confirmed physical berth. Verify the native docking connection before calling it. Other vessels' reservations remain; future departure sweeps still require `tryRetainClearance`.
+
+`NamedDockingOperation` coordinates named requests through a host's resolve, reserve, navigate, dock, lock and release operations. Its optional `Host.waitingForClearance(target)` callback suspends the final docking timeout while temporary collision clearance is pending. Existing hosts retain their timeout behaviour. The host owns saved operation state and structural body membership.
+
+Package: `com.rieno.gadgetsandgizmos.lib.navigation`
+
+`DockingDeparturePlan.create` retains arrival crossing, reverse connector translation and forward exit separately, with NBT persistence. `select` evaluates every directed crossing, full reverse sweep and exit, returning empty without a physically clear departure. Legacy construction/saved data remain compatible. `clearanceBounds` protects the full hull sweep; `clear` requires the live hull to leave it completely. `DockTrafficGeometry.clearance` measures stopping distance before protected manoeuvres.
+
 ### Saved docking connections
 
 Package: `com.rieno.gadgetsandgizmos.lib.compat.simulated`
@@ -1249,6 +1821,8 @@ Package: `com.rieno.gadgetsandgizmos.lib.compat.simulated`
 | `PhysicsState` | Typed contract supplied by the library mixin; `isDockingConstraintPending()` distinguishes queued joints from missing ones |
 
 The optional mixin preserves links while peer chunks are unavailable and retries when they load. Real undocking and broken loaded peers keep native behaviour. A pending constraint waits for the physics tick instead of being repeatedly recreated.
+
+`SimulatedDockingApi.isEndpointLoaded` recognises loaded SubLevel plots. `loadedPeer` resolves native and actor-backed loaded peers without loading chunks; physical-connection checks share that lookup. Logical lock state alone does not establish a physical connection.
 
 ## Tablet apps
 
@@ -1283,6 +1857,14 @@ TabletAppRegistry.register(definition, (ctx, action) -> {
 
 `TabletAppEntitlementStore` defines `owns(...)`, `grant(...)` and `revoke(...)` for a scope/player/tablet/app tuple. `TabletAppEntitlementApi.store()` returns the installed provider and `available()` reports whether one exists. Its unavailable provider safely returns false. `install(...)` replaces the provider and throws `IllegalStateException` for null; `uninstall(expected)` removes only the same object. `TabletAppAccess.canUse(...)` allows a built-in app, rejects a null app and otherwise asks the store; it does not also check installed-app state.
 
+### Mounted tablet inventories
+
+Packages: `com.rieno.gadgetsandgizmos.lib.tablet`, `com.rieno.gadgetsandgizmos.lib.multiblock`
+
+`MountedTabletState` and its `Host` contract retain the selected mounted tab. The host persists its NBT and synchronises changes. `TabletInventoryLayout.split(contentWidth)` supplies common storage/input/output/player/hotbar grid coordinates relative to app content. Menus and renderers use the same origins; [native client inventory rendering](#tablet-client) leaves cursor synchronisation with Minecraft.
+
+`MultiblockPanelLayout.panels(origin, sizeX, sizeY, sizeZ, axis, allSides, lowMounted)` returns horizontal panel centres, owning members and facings without adding blocks or collision. Centred panels retain true even-size centres; low mounts use the second block above the bottom when available. `Panel.contains` tests interaction bounds and `bounds(width, height, depth)` supplies outward housing selection bounds.
+
 ### Storage and notifications
 
 `TabletStorage` exposes `tablet(...)`, `app(...)`, `installedApps(...)`, `updateTablet(...)`, `updateApp(...)` and `setInstalled(...)`, plus shared-data helpers. The interface documents atomic-style updates and ownership but cannot enforce atomicity or defensive copying in an implementation. `TabletStorageApi.storage()` returns the provider and `available()` reports whether one is installed; its unavailable provider returns empty copies, false results and no-op updates. `install(...)` replaces the provider and throws `IllegalArgumentException` for null, while `uninstall(expected)` removes only the same object.
@@ -1310,17 +1892,19 @@ The following tables are the complete supported top-level surface for `2.0.x`. N
 | `lib` | `GadgetsNGizmosLibrary`; `GadgetsNGizmosLibraryNeoForge` *(lifecycle)*; `CreateThrustersLibrary`; `CreateThrustersLibraryNeoForge` *(deprecated aliases)*; `PhysicsStaffPowerEvents` *(lifecycle)* |
 | `lib.client` | `GadgetsNGizmosLibraryClientBootstrap` *(lifecycle)*; `GadgetsNGizmosLibraryClientNeoForge` *(lifecycle)*; `CreateThrustersLibraryClientBootstrap`; `CreateThrustersLibraryClientNeoForge` *(deprecated aliases)*; `GuiViewportScale`; `SurfaceFloodlightRenderer` |
 | `lib.config` | `GadgetsNGizmosLibraryConfigs` (`Server`); `CTLibraryConfigs` (`Server`) *(deprecated alias)*; `ViewfinderConfig` |
-| `lib.compat` | `PhysicsStaffPowerHooks` (`StaffActionFailure`); `PhysicsStaffPowerTracker`; `PhysicsStaffInteractionGuard`; `MixinArrayCloneCompatibility` *(lifecycle)*; `MixinCompatibility` *(lifecycle)*; `OptionalTypeMatcher`; `PhysicsStaffWorldPowerRegistry`; `PhysicsStaffWorldPowerSource` |
-| `lib.item` | `BundledSupporterHeadStack`; `CreateDescriptionItem`; `ItemFoilRenderScope`; `ItemModelOffset`; `MiningSpeedSafety`; `TimedItemTransformations`; `TimedTransformingItem` |
-| `lib.color` | `ColorGradient`; `ColorOpacity` |
+| `lib.compat` | `PhysicsStaffPowerHooks` (`StaffActionFailure`); `PhysicsStaffPowerTracker`; `PhysicsStaffInteractionGuard`; `MixinArrayCloneCompatibility` *(lifecycle)*; `MixinCompatibility` *(lifecycle)*; `OptionalTypeMatcher`; `PhysicsStaffWorldPowerRegistry`; `PhysicsStaffWorldPowerSource`; `OptionalBlockEntityFactory` |
+| `lib.item` | `BundledSupporterHeadStack`; `CreateDescriptionItem`; `ItemFoilRenderScope`; `ItemModelOffset`; `MiningSpeedSafety`; `TimedItemTransformations`; `TimedTransformingItem`; `ItemBindingData` |
+| `lib.color` | `ColorGradient`; `ColorOpacity`; `ColorEffectPreset` (`Mode`, `Stop`); `ColorEffectTarget`; `ColorStopEditor`; `DyeColorRecipe` |
 | `lib.compat.aeronautics` | `AeronauticsHotAirApi` |
 | `lib.compat.emi` | `MechanicalCraftingEmiRecipe`; `ProcessingTransformationEmiRecipe` |
 | `lib.compat.jei` | `ProcessingTransformationJeiCategory` |
 | `lib.compat.rei` | `ProcessingTransformationReiCategory` (`Display`) |
-| `lib.compat.simulated` | `SimulatedDockingApi` (`PhysicsState`) |
+| `lib.compat.simulated` | `SimulatedDockingApi` (`PhysicsState`); `SimulatedConnectorStorage` (`EnergyBuffer`) |
 | `lib.network` | `BlockEntityDataSync` |
-| `lib.tooltip` | `TooltipComponents` |
-| `lib.util` | `DeferredLookup`; `DeferredWorkScheduler` (`Pending`); `PlayerNames`; `ReflectionMethods`; `RevisionSnapshotCache`; `TickSnapshotCache` |
+| `lib.tooltip` | `TooltipComponents`; `ColorEffectTooltip` (`StoredItem`) |
+| `lib.util` | `DeferredLookup`; `DeferredWorkScheduler` (`Pending`); `PlayerNames`; `ReflectionMethods`; `RevisionSnapshotCache`; `TickSnapshotCache`; `ThreadContextStack` |
+| `lib.compat.computercraft` | `ComputerCraftPeripheralHub` (`Method`, `Target`); `ContainerDataPeripheral` |
+| `lib.documentation` | `BundledDocumentationSource`; `DocumentationSource`; `GitHubWikiSource`; `MarkdownDocument` (`Node`); `RemoteResources` (`Download`) |
 
 `PhysicsStaffPowerHooks` validates Backtank-powered staff actions, consumes pressure, supplies tooltip values and calculates mass-based drag/lock drain. `PhysicsStaffPowerTracker` owns active operation state. `PhysicsStaffInteractionGuard` protects SCM initialization targets and applies registered server target-authorization callbacks. These are Physics Staff integration contracts, not a general claims or energy API.
 
@@ -1328,12 +1912,12 @@ The following tables are the complete supported top-level surface for `2.0.x`. N
 
 | Package | Types |
 | --- | --- |
-| `lib.probe` | `BlockEntityDataAdapter`; `BlockEntityDataAdapterRegistry`; `BlockEntityDataPort` (`Access`); `BlockEntityDataPortGroups`; `BlockEntityDataProvider`; `BlockEntityLookupApi` (`ResolvedBlockPosition`); `ConnectedBlockEntityProvider`; `BlockEntityDataAccessPolicy`; `BlockStateDataAccess`; `LoadedTerrainAccess`; `ReadOnlyBooleanDataAdapter`; `ScrollValueDataAdapter` |
-| `lib.control` | `AnalogueAxis`; `AnalogueChannel`; `AnalogueChannelMode`; `AnalogueControlChannel`; `AnalogueSignalPacket`; `AnalogueTransmissionTarget`; `ControllerBindingOwner`; `ControllerDirectTargetReference`; `ControllerMechanic`; `ControllerMechanicBinding`; `CustomKeyEntry`; `DirectionalAnalogComponent`; `DirectionalAnalogMath`; `DirectionalAnalogSnapshot`; `DirectionalAnalogSource`; `FaceBoundSignalRoute`; `FrequencyBinding`; `IDirectControlReceiver`; `LinkedOrientationSource`; `OrientationMath`; `OrientationPayload`; `OrientationTarget`; `ActionGroupRouting` (`Group`); `ActionInputState`; `ActionKeyLabels`; `BlockRedstoneSignals`; `BlockStateControlReceiver`; `ControlDomains`; `ControllerOwnership`; `ControlOwnerReceiver`; `DistanceIndependentLink`; `LiftingGasControl`; `PlayerActionInputs`; `PropellerForceGeometry`; `ReceiverSignalScope`; `SignalValueType`; `SourceSignalBatch` (`Change`); `VectorThrustReceiver` |
+| `lib.probe` | `BlockEntityDataAdapter`; `BlockEntityDataAdapterRegistry`; `BlockEntityDataPort` (`Access`); `BlockEntityDataPortGroups`; `BlockEntityDataProvider`; `BlockEntityLookupApi` (`ResolvedBlockPosition`); `ConnectedBlockEntityProvider`; `BlockEntityDataAccessPolicy`; `BlockStateDataAccess`; `LoadedTerrainAccess`; `ReadOnlyBooleanDataAdapter`; `ScrollValueDataAdapter`; `ContainerData` (`Snapshot`); `CreateDisplayLinkDataAdapter`; `FluidStorageData`; `PowerGridDataAdapter` |
+| `lib.control` | `AnalogueAxis`; `AnalogueChannel`; `AnalogueChannelMode`; `AnalogueControlChannel`; `AnalogueSignalPacket`; `AnalogueTransmissionTarget`; `ControllerBindingOwner`; `ControllerDirectTargetReference`; `ControllerMechanic`; `ControllerMechanicBinding`; `CustomKeyEntry`; `DirectionalAnalogComponent`; `DirectionalAnalogMath`; `DirectionalAnalogSnapshot`; `DirectionalAnalogSource`; `FaceBoundSignalRoute`; `FrequencyBinding`; `IDirectControlReceiver`; `LinkedOrientationSource`; `OrientationMath`; `OrientationPayload`; `OrientationTarget`; `ActionGroupRouting` (`Group`); `ActionInputState`; `ActionKeyLabels`; `BlockRedstoneSignals`; `BlockStateControlReceiver`; `ControlDomains`; `ControllerOwnership`; `ControlOwnerReceiver`; `DistanceIndependentLink`; `LiftingGasControl`; `PlayerActionInputs`; `PropellerForceGeometry`; `ReceiverSignalScope`; `SignalValueType`; `SourceSignalBatch` (`Change`); `VectorThrustReceiver`; `AssemblyThrusterControl`; `RcsThrusterControl`; `ThrusterControl` |
 | `lib.control.hardware` | `HardwareControllerBindings` (`BindingOption`); `HardwareControllerState` |
-| `lib.control.math` | `AdrcControllerMath` (`State`, `Result`); `AdrcControllerNthOrderMath` (`State`, `Result`); `LqrControllerMath`; `PidControllerMath`; `Quaternion`; `RotationMath`; `Vector3`; `Kinematics` (`LinearState`, `RigidState`); `Matrix3`; `SpatialTransforms` |
+| `lib.control.math` | `AdrcControllerMath` (`State`, `Result`); `AdrcControllerNthOrderMath` (`State`, `Result`); `LqrControllerMath`; `PidControllerMath`; `Quaternion`; `RotationMath`; `Vector3`; `Kinematics` (`LinearState`, `RigidState`); `Matrix3`; `SpatialTransforms`; `AngleUnit`; `ElectricalUnitConversions` (`Dimension`); `UnitConversions` (`Category`, `Unit`) |
 | `lib.gimbal` | `CardinalTiltController` (`Builder`, `CardinalPulls`) |
-| `lib.discovery` | `ControllerDiscoveryKind`; `ControllerDiscoveryNode`; `ControllerDiscoveryService`; `INamedBlockEntity`; `SableSubLevelResidency` (`Lease`); `SubLevelBlockEntityCollector`; `ControllerTargetMap`; `MovingChunkResidency` (`Region`, `Lease`); `SubLevelActorLookup`; `SubLevelBlockIndex` (`Cache`) |
+| `lib.discovery` | `ControllerDiscoveryKind`; `ControllerDiscoveryNode`; `ControllerDiscoveryService`; `INamedBlockEntity`; `SableSubLevelResidency` (`Lease`); `SubLevelBlockEntityCollector`; `ControllerTargetMap`; `MovingChunkResidency` (`Region`, `Lease`); `SubLevelActorLookup`; `SubLevelBlockIndex` (`Cache`); `MountedBlockEntities`; `TargetBindingCopies` |
 | `lib.access` | `ProtectionBypass`; `WorldAccessPolicy` (`Provider`) |
 | `lib.interaction` | `BlockInteractionTracker`; `InteractionContext`; `InteractionOrigin` |
 | `lib.seat` | `MountedSeatRegistry` (`SeatProvider`, `MappedSeat`, `Occupancy`) |
@@ -1346,18 +1930,20 @@ The following tables are the complete supported top-level surface for `2.0.x`. N
 | `lib.virtualkinetics` | `VirtualKineticBlockEntity`; `VirtualKineticHostBlock`; `VirtualKineticPos`; `VirtualKineticProvider`; `VirtualKineticSourceLink` |
 | `lib.power.alternator` | `AlternatorKinetics`; `AlternatorTuning` |
 | `lib.menuconfig` | `ISimulatedMenuOpen`; `MenuBackedBlockEntityResolver`; `MenuBackedBlockEntityTarget`; `MenuConfigTarget`; `MenuOpenHeader` |
-| `lib.power` | `EnergyStorageProbe` (`Reading`); `EnergyTransfer`; `LongEnergyStorage` |
+| `lib.power` | `EnergyStorageProbe` (`Reading`); `EnergyTransfer`; `LongEnergyStorage`; `ConnectorOutputLimits`; `ElectricalStorage`; `EnergyItemInventory`; `EnergyUnitConversion` |
+| `lib.power.powergrid` | `PowerGridDeviceConnectorBehaviour`; `PowerGridDeviceConnectors` (`Connection`); `PowerGridEnergyBridge`; `PowerGridEnergyPort`; `PowerGridUnits` |
 
 ### Storage and snapshots
 
 | Package | Types |
 | --- | --- |
-| `lib.create` | `ConfigurableKineticScrollValueBehaviour`; `ConnectedMultiblockPlacement`; `ConnectedVaultBlockEntity`; `ProcessingTransformationRecipes` (`View`) |
+| `lib.create` | `ConfigurableKineticScrollValueBehaviour`; `ConnectedMultiblockPlacement`; `ConnectedVaultBlockEntity`; `ProcessingTransformationRecipes` (`View`); `CreateFuelConsumers`; `MultiFluidTankBlockEntity` |
 | `lib.create.encasing` | `CreateCasingApi`; `CustomBeltCasing`; `CustomEncasedCogwheelBlock`; `CustomEncasedShaftBlock` |
 | `lib.create.worker` | `CreateWorkerMachines`; `CreateWorkerRecipes`; `CreateWorkerSequences` |
-| `lib.inventory` | `ContainerAccessRegistry` (`Provider`); `ContainerAutomation` (`StockTarget`); `ContainerAutomationEvents` *(lifecycle)*; `ContainerAutomationPolicies`; `ContainerAutomationRuntime`; `ContainerAutomationStore` (`Key`); `ContainerContentsSnapshot`; `ContainerNetworkSnapshot`; `ContainerStorageIdentity`; `ItemInventoryCapacity`; `ItemStackNbtSanitizer`; `ItemTransfers` (`TransferRecoveryException`); `NearbyWorkerOrchestrators` |
-| `lib.multiblock` | `MultiblockOutlineTargets` (`Source`) |
+| `lib.inventory` | `ContainerAccessRegistry` (`Provider`); `ContainerAutomation` (`StockTarget`); `ContainerAutomationEvents` *(lifecycle)*; `ContainerAutomationPolicies`; `ContainerAutomationRuntime`; `ContainerAutomationStore` (`Key`); `ContainerContentsSnapshot`; `ContainerNetworkSnapshot`; `ContainerStorageIdentity`; `ItemInventoryCapacity`; `ItemStackNbtSanitizer`; `ItemTransfers` (`TransferRecoveryException`); `NearbyWorkerOrchestrators`; `AssemblyResourceAccess`; `AssemblyResources`; `CombinedFluidTank`; `ContainerDataSource`; `ContainerNetworkAccess`; `ContainerStorageNetworks`; `FilteredFluidHandler`; `FluidContainerTransfers`; `FluidExtractionPolicy`; `FluidSelection`; `FuelResourceStorage`; `IndependentFluidContainer`; `ItemSlotActions`; `ItemStorageGrid`; `LocalResourceStorage`; `PaletteDyeStorage`; `ResourceBalancer` (`Limits`, `Result`); `ResourceRouting` (`Comparison`, `Pool`); `SharedCapacityFluidTank`; `TimedItemSlotAction` (`State`); `TransferItemStackHandler`; `TransferMeter` (`Rates`); `TransferRateUnit`; `TransferTrackedStorage` |
+| `lib.multiblock` | `MultiblockOutlineTargets` (`Source`); `MultiblockPanelLayout` (`Panel`) |
 | `lib.nbt` | `BlockEntitySnapshots`; `BlockStateSnapshots`; `CompoundTagCopies` |
+| `lib.storage` | `JsonFileOperations`; `SharedDocumentMetadata` |
 
 ### Physics
 
@@ -1415,13 +2001,15 @@ The following tables are the complete supported top-level surface for `2.0.x`. N
 | `SurfaceFloodlight` | `Profile`, `Patch`; Projected light-footprint state |
 | `TrackingGeometry` | `Angles`; Target geometry in a supplied frame |
 | `TransientLightBeam` | Shared temporary beam-light ownership |
+| `BlockEntityPosition` | World position maps and directions, including nested SubLevel projection |
+| `ClientEffectGate` | Side-safe client range and collision policies for visual effects |
 
 ### Navigation, views and archives
 
 | Package | Types |
 | --- | --- |
-| `lib.navigation` | `GroundPathPlanner` (`ForwardRouteControl`, `VehicleCapabilities`, `PoseRequest`, `RouteRejoinRequest`, `RouteTarget`, `PoseValidator`, `Pose`, `Waypoint`, `Curve`, `Segment`, `Plan`); `GroundSupportSafety`; `ObstacleDetourPlanner` (`Request`, `Probe`, `QueuedPlan`); `OrientedHull`; `ReactiveCollisionAvoidance` (`ProximityEscape`, `MovingObstacle`, `ProximityHazard`, `Request`, `EscapeCandidate`, `Response`); `RouteObstacleScan` (`Probe`, `Hit`); `RouteTrafficPriority` (`Participant`, `Settings`, `Decision`, `Encounter`); `SablePathfinder` (`WaypointOverlap`, `RouteLegOverlap`, `CollisionBudget`, `Location`, `Request`, `RoutePreferences`, `Safety`, `RouteMode`, `Movement`, `Validator`, `Query`, `Traversal`, `TraversalResult`, `CollisionOptions`, `CollisionPrecision`, `GroundContactPolicy`, `QueuedPlan`, `WorkBudget`, `WaypointAdvance`, `RouteCursor`, `RouteProjection`, `OrientedRoute`, `RouteLeg`, `StitchedRoute`, `RouteTerminal`, `RouteRejoin`, `RouteRejoinScan`, `RouteLegRejoin`, `RouteLegRejoinScan`, `Result`, `DebugRoute`, `DebugRouteStyle`, `DebugSegment`, `Outcome`, `Waypoint`); `ScheduleRouteLoop` (`Candidate`); `SplineConstraintFrame` (`HullCapture`, `AxisPolicy`); `SplineMagnetism` (`AxisPolicy`, `Guidance`); `SplineRouteGeometry` (`RouteSplice`); `StaggeredWorkQueue`; `TickWorkBudget` (`Slice`); `WaypointProgressTracker` (`Observation`); `WaypointSpline` (`Segment`, `Projection`, `TrackingTarget`, `RoutePoint`, `RayHit`, `WaypointHit`) |
-| `lib.view` | `ControlledViewSource`; `EntityViewSource`; `PredictedViewSource`; `RaycastViewSource`; `RemoteViewActionPayload` (`Action`); `RemoteViewAimPayload`; `RemoteViewInputPayload`; `RemoteViewPayload`; `RemoteViewRaycastPayload`; `RemoteViewRegistration` *(lifecycle)*; `RemoteViewSessions`; `RemoteViewStatePayload`; `ViewAcquisitionCone`; `ViewBlockInteractions`; `ViewCaptureBudget`; `ViewControlInput`; `ViewControlPrediction` (`Sample`); `ViewControlSessions`; `ViewControlState`; `ViewFeedResolution` (`Size`); `ViewInteractionContext` (`Cursor`); `ViewInteractionKeepAlivePayload`; `ViewInteractionPayload`; `ViewInteractionTakeoverPayload`; `ViewInteractionTargets` (`Target`); `ViewPose`; `ViewRayBudget`; `ViewRaycast` (`Category`, `Filter`, `Result`); `ViewRaySampler`; `ViewReference`; `ViewRefreshSchedule`; `ViewRig` (`Mode`, `Orientation`, `State`, `Angles`, `Joints`); `ViewSource`; `ViewSourceBindings` (`Entry`); `ViewTargetFraming`; `ViewTargetLock` (`Target`); `ViewTrackingTargets` (`Reference`); `ViewTransforms` |
+| `lib.navigation` | `GroundPathPlanner` (`ForwardRouteControl`, `VehicleCapabilities`, `PoseRequest`, `RouteRejoinRequest`, `RouteTarget`, `PoseValidator`, `Pose`, `Waypoint`, `Curve`, `Segment`, `Plan`); `GroundSupportSafety`; `ObstacleDetourPlanner` (`Request`, `Probe`, `QueuedPlan`); `OrientedHull`; `ReactiveCollisionAvoidance` (`ProximityEscape`, `MovingObstacle`, `ProximityHazard`, `Request`, `EscapeCandidate`, `Response`); `RouteObstacleScan` (`Probe`, `Hit`); `RouteTrafficPriority` (`Participant`, `Settings`, `Decision`, `Encounter`); `SablePathfinder` (`WaypointOverlap`, `RouteLegOverlap`, `CollisionBudget`, `Location`, `Request`, `RoutePreferences`, `Safety`, `RouteMode`, `Movement`, `Validator`, `Query`, `Traversal`, `TraversalResult`, `CollisionOptions`, `CollisionPrecision`, `GroundContactPolicy`, `QueuedPlan`, `WorkBudget`, `WaypointAdvance`, `RouteCursor`, `RouteProjection`, `OrientedRoute`, `RouteLeg`, `StitchedRoute`, `RouteTerminal`, `RouteRejoin`, `RouteRejoinScan`, `RouteLegRejoin`, `RouteLegRejoinScan`, `Result`, `DebugRoute`, `DebugRouteStyle`, `DebugSegment`, `Outcome`, `Waypoint`); `ScheduleRouteLoop` (`Candidate`); `SplineConstraintFrame` (`HullCapture`, `AxisPolicy`); `SplineMagnetism` (`AxisPolicy`, `Guidance`); `SplineRouteGeometry` (`RouteSplice`); `StaggeredWorkQueue`; `TickWorkBudget` (`Slice`); `WaypointProgressTracker` (`Observation`); `WaypointSpline` (`Segment`, `Projection`, `TrackingTarget`, `RoutePoint`, `RayHit`, `WaypointHit`); `DockTrafficGeometry` (`Obstacle`, `Movement`, `Traffic`, `Assessment`); `DockingApproachAxis` (`BoundNetwork`); `DockingApproachLanes`; `DockingApproachPath` (`Connection`); `DockingDeparturePlan`; `SplinePathNetwork` (`Role`, `Node`, `Path`, `Snap`, `Route`); `SplineRouteTraversal`; `WaypointSplineData` |
+| `lib.view` | `ControlledViewSource`; `EntityViewSource`; `PredictedViewSource`; `RaycastViewSource`; `RemoteViewActionPayload` (`Action`); `RemoteViewAimPayload`; `RemoteViewInputPayload`; `RemoteViewPayload`; `RemoteViewRaycastPayload`; `RemoteViewRegistration` *(lifecycle)*; `RemoteViewSessions`; `RemoteViewStatePayload`; `ViewAcquisitionCone`; `ViewBlockInteractions`; `ViewCaptureBudget`; `ViewControlInput`; `ViewControlPrediction` (`Sample`); `ViewControlSessions`; `ViewControlState`; `ViewFeedResolution` (`Size`); `ViewInteractionContext` (`Cursor`); `ViewInteractionKeepAlivePayload`; `ViewInteractionPayload`; `ViewInteractionTakeoverPayload`; `ViewInteractionTargets` (`Target`); `ViewPose`; `ViewRayBudget`; `ViewRaycast` (`Category`, `Filter`, `Result`); `ViewRaySampler`; `ViewReference`; `ViewRefreshSchedule`; `ViewRig` (`Mode`, `Orientation`, `State`, `Angles`, `Joints`); `ViewSource`; `ViewSourceBindings` (`Entry`); `ViewTargetFraming`; `ViewTargetLock` (`Target`); `ViewTrackingTargets` (`Reference`); `ViewTransforms`; `ViewRefreshBudget`; `ViewfinderPreferences` (`Settings`) |
 | `lib.physics.archive` | `SchematicCatalogue` (`Entry`); `SchematicClientFiles`; `SchematicConnectionData` (`BodyFrame`); `SchematicConstructionEvents` *(lifecycle)*; `SchematicImportAdapters` (`Adapter`); `SchematicLinkData` (`PositionFormat`, `Reference`, `Schema`); `SchematicMaterialData`; `SchematicMaterials` (`Requirement`, `Shortage`, `Reservation`); `SchematicProvenance`; `SubLevelArchiveApi` (`Limits`); `SubLevelArchiveStore`; `SubLevelArchiveTransform`; `SubLevelConstructionState`; `SubLevelSchematic` (`Body`, `ImportFrame`, `Format`, `Joint`, `JointType`, `Block`); `SubLevelSchematicArchive`; `SubLevelSchematicBuild` (`Placement`, `SectionProgress`); `SubLevelSchematicCapture`; `SubLevelSchematicFiles` (`Entry`); `SubLevelSchematicJoints`; `SubLevelSnapshots` |
 | `lib.zipline` | `ZiplineHandoffSpline`; `ZiplineRider` |
 
@@ -1429,38 +2017,40 @@ The following tables are the complete supported top-level surface for `2.0.x`. N
 
 | Package | Types |
 | --- | --- |
-| `lib.graph` | `CompiledGraph` (`Port`); `GraphApi`; `GraphCompiler`; `GraphEventScheduler` (`Scheduled`); `GraphExecutionContext`; `GraphHostServices`; `GraphModel` (`Node`, `Edge`); `GraphNodeDefinition`; `GraphNodeExecutor`; `GraphNodeRegistry`; `GraphRuntimeRegistry`; `GraphServiceKey`; `GraphValue`; `GraphBlockPosition`; `GraphBlockSettings` (`Changes`); `GraphBoundedLoop` (`State`, `Step`); `GraphCanvasSearch`; `GraphCollectionNodes` (`Node`); `GraphCollectionOperations` (`Pop`); `GraphComparison`; `GraphCounters` (`LimitedPulse`, `FlipMode`, `FlipPulse`, `Direction`); `GraphDataDependencies`; `GraphDataOperations`; `GraphDynamicPortSchema`; `GraphEvaluationCache`; `GraphEvaluationState`; `GraphInputDefaults`; `GraphInputVisibility` (`Condition`); `GraphInteractionOutputs` (`Submission`); `GraphLogic`; `GraphNodeBrowser`; `GraphNodeLayout` (`Frame`, `Row`, `PortRows`); `GraphNodeOutputs`; `GraphNodePresentationRegistry` (`Presentation`, `Section`); `GraphNumberDisplay`; `GraphPlayerScopePlan`; `GraphPortIndex`; `GraphPortOrder`; `GraphPortValueEdits`; `GraphPreviewPlan`; `GraphReadView`; `GraphReconciliation`; `GraphSaveState`; `GraphTargetPortLayout` (`Target`, `Port`, `Binding`, `Section`, `Layout`); `GraphTargetSelection`; `GraphTextInputs` (`CompiledJoin`); `GraphValueMirrors`; `GraphValueText`; `GraphWebCatalog`; `HudInteractionPorts`; `PlayerScopedMap`; `SourcedGraphCatalog` (`Source`, `Entry`) |
-| `lib.graph.render` | `GraphViewport`; `GraphWireGeometry` (`Point`, `Segment`); `GraphTextLayout` |
+| `lib.graph` | `CompiledGraph` (`Port`); `GraphApi`; `GraphCompiler`; `GraphEventScheduler` (`Scheduled`); `GraphExecutionContext`; `GraphHostServices`; `GraphModel` (`Node`, `Edge`); `GraphNodeDefinition`; `GraphNodeExecutor`; `GraphNodeRegistry`; `GraphRuntimeRegistry`; `GraphServiceKey`; `GraphValue`; `GraphBlockPosition`; `GraphBlockSettings` (`Changes`); `GraphBoundedLoop` (`State`, `Step`); `GraphCanvasSearch`; `GraphCollectionNodes` (`Node`); `GraphCollectionOperations` (`Pop`); `GraphComparison`; `GraphCounters` (`LimitedPulse`, `FlipMode`, `FlipPulse`, `Direction`); `GraphDataDependencies`; `GraphDataOperations`; `GraphDynamicPortSchema`; `GraphEvaluationCache`; `GraphEvaluationState`; `GraphInputDefaults`; `GraphInputVisibility` (`Condition`); `GraphInteractionOutputs` (`Submission`); `GraphLogic`; `GraphNodeBrowser`; `GraphNodeLayout` (`Frame`, `Row`, `PortRows`); `GraphNodeOutputs`; `GraphNodePresentationRegistry` (`Presentation`, `Section`); `GraphNumberDisplay`; `GraphPlayerScopePlan`; `GraphPortIndex`; `GraphPortOrder`; `GraphPortValueEdits`; `GraphPreviewPlan`; `GraphReadView`; `GraphReconciliation`; `GraphSaveState`; `GraphTargetPortLayout` (`Target`, `Port`, `Binding`, `Section`, `Layout`); `GraphTargetSelection`; `GraphTextInputs` (`CompiledJoin`); `GraphValueMirrors`; `GraphValueText`; `GraphWebCatalog`; `HudInteractionPorts`; `PlayerScopedMap`; `SourcedGraphCatalog` (`Source`, `Entry`); `GraphSharedState`; `GraphStringOperations` (`SplitMode`); `GraphVariableTypes` |
+| `lib.graph.render` | `GraphViewport`; `GraphWireGeometry` (`Point`, `Segment`); `GraphTextLayout`; `GraphEdgePan` (`Offset`) |
 | `lib.namedevents` | `NamedEvent`; `NamedEventBus` (`Subscription`); `NamedEventSource`; `NamedEventTransport` |
-| `lib.display` | `AccDisplayConnectionRegistry`; `AccDisplaySource`; `AccDisplaySourceRegistry`; `DisplayFrameEnvelope`; `DisplaySurfaceProjection` (`Point`, `VisiblePoint`); `DisplayWidgetProjection` (`Bounds`, `Point`); `ShipInformationDisplayModes`; `DisplayFrameSchedule`; `DisplayRasterSize`; `DisplaySourceSelection`; `DisplayTextScale` (`Layout`); `ElementInspectorLayout`; `HudStyleCatalog` (`Option`, `ControlStyle`, `ProgressStyle`); `WidgetCanvasProjection` (`Layout`, `Hit`) |
-| `lib.geometry` | `VoxelShapeTransforms` |
+| `lib.display` | `AccDisplayConnectionRegistry`; `AccDisplaySource`; `AccDisplaySourceRegistry`; `DisplayFrameEnvelope`; `DisplaySurfaceProjection` (`Point`, `VisiblePoint`); `DisplayWidgetProjection` (`Bounds`, `Point`); `ShipInformationDisplayModes`; `DisplayFrameSchedule`; `DisplayRasterSize`; `DisplaySourceSelection`; `DisplayTextScale` (`Layout`); `ElementInspectorLayout`; `HudStyleCatalog` (`Option`, `ControlStyle`, `ProgressStyle`); `WidgetCanvasProjection` (`Layout`, `Hit`); `DisplayLinkData` (`Snapshot`); `DisplayLinkInbox` |
+| `lib.geometry` | `VoxelShapeTransforms`; `ClipBounds`; `VoxelShapeCache` |
 | `lib.graph.edit` | `GraphDataValue`; `GraphDiagnostic`; `GraphDocumentSnapshot` (`Node`, `Edge`, `FunctionGraph`); `GraphEditResult`; `GraphMutation`; `GraphNodeAlias`; `VersionedGraphEditor` |
 | `lib.graph.export` | `GraphCodeEmitter`; `GraphCodeEmitterRegistry` (`Key`) |
-| `lib.graph.math` | `MathGraphNodes` (`Node`); `MathGraphValues` |
+| `lib.graph.math` | `MathGraphNodes` (`Node`); `MathGraphValues`; `AngleConversionNode` (`Format`); `UnitConversionNode` |
 | `lib.plot` | `PlotPointExport` (`Format`); `PlotPointTimeline` (`XMode`, `Sample`); `PlotPointViewport` (`Point`, `Stroke`, `Marker`, `Frame`) |
 
 ### SCM and shipping
 
 | Package | Types |
 | --- | --- |
-| `lib.scm` | `ScmBuiltinControlModes`; `ScmControlAuthorityApi` (`Owner`, `ClaimResult`); `ScmControlMode` (`ControlInput`, `ControlOutput`); `ScmControlModeRegistry`; `ScmControlProbe` (`Reading`); `ScmControlProbeRegistry` (`Context`, `Factory`); `ScmFlightBehavior`; `ScmMapCompositionApi` (`Fragment`, `SelectedFragment`, `Composition`); `ScmTarget`; `AutopilotDebugSnapshot` (`Section`, `Entry`, `State`, `Tone`); `ScmActuatorGeometry`; `ScmAdaptiveStateModel` (`Actuator`, `Response`); `ScmArticulatedFlightControl` (`Carriage`, `Request`, `Connection`); `ScmArticulatedIk` (`Joint`, `Solution`); `ScmAttitude`; `ScmBuoyancyControl` (`Sample`, `Source`); `ScmCapacity`; `ScmCommandRouting`; `ScmControlAxes`; `ScmControlInfluenceGraph` (`Search`); `ScmControlInputs`; `ScmControlPriority`; `ScmControlTelemetry` (`Axes`); `ScmDockingCollisionPolicy`; `ScmDockingOrientation`; `ScmGeometryFrame`; `ScmGroundSteering`; `ScmLeggedGait`; `ScmLeggedLocomotion` (`Limb`, `ArticulatedJoint`, `RedundantIkSolution`, `LimbKind`, `Input`, `Posture`, `BodyMotion`, `GaitState`, `Contact`, `JointAngles`, `LimbTarget`, `Plan`); `ScmLinearMotionFeedback`; `ScmLocomotionFrame`; `ScmMotionDamping` (`Demand`); `ScmOrientation`; `ScmPoseControl` (`SteeringPose`); `ScmPrecisionAllocator` (`Unit`, `Allocation`); `ScmPropulsionAvailability`; `ScmRotaryAngles` (`Interval`); `ScmSpeedControl` (`Request`, `Demand`); `ScmSpeedGroupAllocator` (`Influence`, `Sample`); `ScmStateFeedback` (`Gains`); `ScmSteeringGeometry`; `ScmSteeringMode`; `ScmSubLevelRelationRegistry` (`ScopedBlockEntity`, `Relation`, `Context`, `Provider`); `ScmTankSteering` (`Demand`); `ScmThrustGeometry`; `ScmVectorAllocationRegistry` (`Allocator`, `Unit`, `Request`, `Result`); `ScmVectorThrustAllocator` (`Result`); `ScmVehicleClassifier`; `ScmWrenchSourceRegistry` (`Source`, `Request`, `Wrench`); `ShipPermission`; `ShipPermissionManager` (`MemberView`) |
-| `lib.shipping` | `ShipDockScheduler` (`DockSlot`, `RequestKey`, `VesselEnvelope`, `HoldingPlacement`, `RequestPriority`, `Lease`); `ShipLogisticsRun` (`ResourceType`, `Endpoint`); `NamedDockingOperation` (`Phase`, `Reservation`, `Host`); `ScheduleConditionGroups` (`Position`) |
+| `lib.scm` | `ScmBuiltinControlModes`; `ScmControlAuthorityApi` (`Owner`, `ClaimResult`); `ScmControlMode` (`ControlInput`, `ControlOutput`); `ScmControlModeRegistry`; `ScmControlProbe` (`Reading`); `ScmControlProbeRegistry` (`Context`, `Factory`); `ScmFlightBehavior`; `ScmMapCompositionApi` (`Fragment`, `SelectedFragment`, `Composition`); `ScmTarget`; `AutopilotDebugSnapshot` (`Section`, `Entry`, `State`, `Tone`); `ScmActuatorGeometry`; `ScmAdaptiveStateModel` (`Actuator`, `Response`); `ScmArticulatedFlightControl` (`Carriage`, `Request`, `Connection`); `ScmArticulatedIk` (`Joint`, `Solution`); `ScmAttitude`; `ScmBuoyancyControl` (`Sample`, `Source`); `ScmCapacity`; `ScmCommandRouting`; `ScmControlAxes`; `ScmControlInfluenceGraph` (`Search`); `ScmControlInputs`; `ScmControlPriority`; `ScmControlTelemetry` (`Axes`); `ScmDockingCollisionPolicy`; `ScmDockingOrientation`; `ScmGeometryFrame`; `ScmGroundSteering`; `ScmLeggedGait`; `ScmLeggedLocomotion` (`Limb`, `ArticulatedJoint`, `RedundantIkSolution`, `LimbKind`, `Input`, `Posture`, `BodyMotion`, `GaitState`, `Contact`, `JointAngles`, `LimbTarget`, `Plan`); `ScmLinearMotionFeedback`; `ScmLocomotionFrame`; `ScmMotionDamping` (`Demand`); `ScmOrientation`; `ScmPoseControl` (`SteeringPose`); `ScmPrecisionAllocator` (`Unit`, `Allocation`); `ScmPropulsionAvailability`; `ScmRotaryAngles` (`Interval`); `ScmSpeedControl` (`Request`, `Demand`); `ScmSpeedGroupAllocator` (`Influence`, `Sample`); `ScmStateFeedback` (`Gains`); `ScmSteeringGeometry`; `ScmSteeringMode`; `ScmSubLevelRelationRegistry` (`ScopedBlockEntity`, `Relation`, `Context`, `Provider`); `ScmTankSteering` (`Demand`); `ScmThrustGeometry`; `ScmVectorAllocationRegistry` (`Allocator`, `Unit`, `Request`, `Result`); `ScmVectorThrustAllocator` (`Result`); `ScmVehicleClassifier`; `ScmWrenchSourceRegistry` (`Source`, `Request`, `Wrench`); `ShipPermission`; `ShipPermissionManager` (`MemberView`); `ScmAngleControl` (`Mode`, `Reference`, `Axis`, `Hold`, `Feedback`); `ScmHeadingControl`; `ScmHoverControl`; `ShipDoorApi` (`DoorAdapter`, `Side`, `Door`); `ShipDoorControl` |
+| `lib.shipping` | `ShipDockScheduler` (`DockSlot`, `RequestKey`, `VesselEnvelope`, `HoldingPlacement`, `RequestPriority`, `Lease`); `ShipLogisticsRun` (`ResourceType`, `Endpoint`); `NamedDockingOperation` (`Phase`, `Reservation`, `Host`); `ScheduleConditionGroups` (`Position`); `FuelBurnTracker`; `LogisticsBindings` (`Group`, `Endpoint`) |
 
 ### Tablet and client rendering
 
 | Package | Types |
 | --- | --- |
-| `lib.tablet` | `TabletAction`; `TabletActionContext`; `TabletActionHandler` (`Result`); `TabletAppAccess`; `TabletAppDefinition`; `TabletAppEntitlementApi`; `TabletAppEntitlementStore`; `TabletAppPrice`; `TabletAppPurchaseScope`; `TabletAppRegistry` (`Snapshot`); `TabletInteractionMode`; `TabletNotification`; `TabletNotifications`; `TabletStorage`; `TabletStorageApi`; `TabletTabDefinition` |
-| `lib.client.tablet` | `TabletAppClientContext` (`ActionSender`); `TabletAppClientRegistry`; `TabletAppClientRenderer`; `TabletAppClientSession`; `TabletAppClientState`; `TabletAppClientSurface`; `TabletLayout` (`Bounds`, `Rect`); `TabletAppClientUi`; `TabletAppIcons` (`Renderer`); `TabletAppPanel`; `TabletInventoryView`; `TabletMultiSelectDropdown` (`Option`); `TabletResourceGauge` |
-| `lib.client.render` | `AreaHighlightRenderTypes`; `DiagramDataSource`; `DiagramForceData`; `DiagramScreenAccess` *(library bridge)*; `PhysicsGogglesOverlayRegistry` (`Context`, `Renderer`); `SimulatedDiagramMiniRenderer`; `SubLevelClientRenderApi`; `AccessoryHeadwearRenderer`; `AutopilotDebugNameplateRenderer`; `ClientBlockEntitySnapshots`; `ClientParticleBudget`; `ClientParticleRange`; `ClientParticleScreenCoverage`; `ClientViewOwnership`; `DepthTextureSnapshot`; `DynamicRenderBuffers`; `EntityRenderRoleCache`; `FramebufferGuiRenderer`; `GuiFramebufferScissor` (`Bounds`); `GuiLineRenderer`; `GuiNineSlice`; `GuiTextureRegion`; `HeadOffsetArmorModel`; `HeadwearRenderSource`; `NameplateVisibility`; `NameplateVisibilityEvents` *(lifecycle)*; `ParticleRenderOrdering`; `SablePathfinderDebugRenderer`; `SceneRenderTargets`; `SceneRenderTypes`; `ScreenLineClipper` (`Segment`); `SoftBillboardParticle`; `SoftParticleRenderTypes`; `SubLevelCameraFrameRegistry` (`Provider`); `SubLevelEntityLighting`; `SubLevelPreviewRenderer` (`PreviewBlock`, `SnapshotBlock`, `PickTarget`, `Highlight`, `Marker`, `BlockEntityPreviewDecorator`); `SubLevelProjectionContext`; `SubLevelSnapshotBlocks`; `SubLevelWeatherHeight`; `TexturedQuadWriter`; `VeilPointLightBackend`; `WaypointSplineRenderer` (`RouteVisual`); `WorldAreaOverlayRenderer` (`Hit`); `WorldBlockHologramRenderer`; `WorldParticleCollision` (`MotionResult`); `WorldPlacementControls`; `WorldProjectionRenderTypes`; `WorldRenderControl` |
+| `lib.tablet` | `TabletAction`; `TabletActionContext`; `TabletActionHandler` (`Result`); `TabletAppAccess`; `TabletAppDefinition`; `TabletAppEntitlementApi`; `TabletAppEntitlementStore`; `TabletAppPrice`; `TabletAppPurchaseScope`; `TabletAppRegistry` (`Snapshot`); `TabletInteractionMode`; `TabletNotification`; `TabletNotifications`; `TabletStorage`; `TabletStorageApi`; `TabletTabDefinition`; `MountedTabletState` (`Host`); `TabletInventoryLayout` (`Grid`) |
+| `lib.client.tablet` | `TabletAppClientContext` (`ActionSender`); `TabletAppClientRegistry`; `TabletAppClientRenderer`; `TabletAppClientSession`; `TabletAppClientState`; `TabletAppClientSurface`; `TabletLayout` (`Bounds`, `Rect`); `TabletAppClientUi`; `TabletAppIcons` (`Renderer`); `TabletAppPanel`; `TabletInventoryView`; `TabletMultiSelectDropdown` (`Option`); `TabletResourceGauge`; `FluidGaugeLayout` (`FluidAmount`, `Segment`); `TabletMenuInventory`; `TabletSelectDropdown` |
+| `lib.client.render` | `AreaHighlightRenderTypes`; `DiagramDataSource`; `DiagramForceData`; `DiagramScreenAccess` *(library bridge)*; `PhysicsGogglesOverlayRegistry` (`Context`, `Renderer`); `SimulatedDiagramMiniRenderer`; `SubLevelClientRenderApi`; `AccessoryHeadwearRenderer`; `AutopilotDebugNameplateRenderer`; `ClientBlockEntitySnapshots`; `ClientParticleBudget`; `ClientParticleRange`; `ClientParticleScreenCoverage`; `ClientViewOwnership`; `DepthTextureSnapshot`; `DynamicRenderBuffers`; `EntityRenderRoleCache`; `FramebufferGuiRenderer`; `GuiFramebufferScissor` (`Bounds`); `GuiLineRenderer`; `GuiNineSlice`; `GuiTextureRegion`; `HeadOffsetArmorModel`; `HeadwearRenderSource`; `NameplateVisibility`; `NameplateVisibilityEvents` *(lifecycle)*; `ParticleRenderOrdering`; `SablePathfinderDebugRenderer`; `SceneRenderTargets`; `SceneRenderTypes`; `ScreenLineClipper` (`Segment`); `SoftBillboardParticle`; `SoftParticleRenderTypes`; `SubLevelCameraFrameRegistry` (`Provider`); `SubLevelEntityLighting`; `SubLevelPreviewRenderer` (`PreviewBlock`, `SnapshotBlock`, `PickTarget`, `Highlight`, `Marker`, `BlockEntityPreviewDecorator`); `SubLevelProjectionContext`; `SubLevelSnapshotBlocks`; `SubLevelWeatherHeight`; `TexturedQuadWriter`; `VeilPointLightBackend`; `WaypointSplineRenderer` (`RouteVisual`); `WorldAreaOverlayRenderer` (`Hit`); `WorldBlockHologramRenderer`; `WorldParticleCollision` (`MotionResult`); `WorldPlacementControls`; `WorldProjectionRenderTypes`; `WorldRenderControl`; `ClientRenderDistance`; `ColorEffectSurfaceRenderer`; `DesaturatedModelRenderTypes`; `FluidTankLayerLayout` (`Layer`); `GuiPoseScissor`; `MultiFluidTankRenderer`; `RenderGeometryCache`; `RenderSurfaceVisibility`; `RenderVisibilityGate`; `SectionUpdateQueue` (`Consumer`); `SplineModelRenderer`; `WaypointSplineEditor` (`Selection`, `EditAction`, `RenderedRoute`, `WorldRenderer`, `EditSink`, `EditPolicy`, `Route`) |
 | `lib.client.create` | `BeltCasingModels` |
 | `lib.client.input` | `ClientActionKey` |
 | `lib.client.recipe` | `BulkProcessingLayout`; `ProcessingTransformationLayout` |
 | `lib.client.schedule` | `CreateScheduleInputFields`; `CreateScheduleInputScreen` |
 | `lib.client.schematic` | `ClientSchematicFiles` (`Entry`, `Chunk`) |
 | `lib.client.scratch` | `ScratchBlockSurface` (`BlockBounds`, `Layout`, `Position`) |
-| `lib.client.ui` | `ColorPickerModal` (`Chrome`, `PanelRenderer`, `ButtonRenderer`, `FieldRenderer`, `Appearance`); `EquipmentSlotScrollHandler`; `GraphGroupHeader` (`Layout`); `GuiButtonPainter`; `GuiControlPreviews`; `GuiRenderLayer`; `HudControlRenderer` (`Canvas`, `Rect`, `Palette`); `InlineTextEditor`; `ItemIconButton`; `ItemPickerScreen`; `ItemSearchQuery` (`Entry`); `LayeredItemRenderer`; `PlayerSelectModal` (`PanelRenderer`, `ButtonRenderer`, `FieldRenderer`, `Appearance`); `SelectionFilter`; `TextInputScreen`; `WorkerRecipeDisplay` (`Entry`) |
-| `lib.client.view` | `ProjectedViewControlCanvas`; `RemoteViewClient`; `RemoteViewHud`; `RemoteViewKeys`; `ViewCameraAccess`; `ViewChunkCompat`; `ViewControlLayout` (`Bounds`); `ViewControlPanel` (`Canvas`); `ViewFeedGrid` (`Entry`); `ViewfinderOverlay`; `ViewInteractionClient` (`InputHandler`); `ViewLodCompat`; `ViewSceneAccess`; `ViewSceneEnvironment`; `ViewSceneRenderer` (`Viewport`); `ViewSceneWorldAccess`; `ViewShaderCompat` |
+| `lib.client.ui` | `ColorPickerModal` (`Chrome`, `PanelRenderer`, `ButtonRenderer`, `FieldRenderer`, `Appearance`); `EquipmentSlotScrollHandler`; `GraphGroupHeader` (`Layout`); `GuiButtonPainter`; `GuiControlPreviews`; `GuiRenderLayer`; `HudControlRenderer` (`Canvas`, `Rect`, `Palette`); `InlineTextEditor`; `ItemIconButton`; `ItemPickerScreen`; `ItemSearchQuery` (`Entry`); `LayeredItemRenderer`; `PlayerSelectModal` (`PanelRenderer`, `ButtonRenderer`, `FieldRenderer`, `Appearance`); `SelectionFilter`; `TextInputScreen`; `WorkerRecipeDisplay` (`Entry`); `CompactCheckbox`; `DocumentationModal` (`TextureAppearance`, `Layout`, `Labels`); `GuiCanvasTransform`; `GuiDropdownControl` (`Colors`, `Layout`); `GuiScrollbar`; `HelpModalAppearance` (`Region`); `HelpModalStyle`; `ListScrollState`; `PaintedListModal` (`Region`, `Layout`, `Colors`, `Appearance`); `RasterRectangles` (`Sink`); `ShortcutBanner` (`Shortcut`, `Layout`); `ShortcutsModal` (`Shortcut`, `TextureAppearance`); `ViewportHelpButtons` (`Action`) |
+| `lib.client.view` | `ProjectedViewControlCanvas`; `RemoteViewClient`; `RemoteViewHud`; `RemoteViewKeys`; `ViewCameraAccess`; `ViewChunkCompat`; `ViewControlLayout` (`Bounds`); `ViewControlPanel` (`Canvas`); `ViewFeedGrid` (`Entry`); `ViewfinderOverlay`; `ViewInteractionClient` (`InputHandler`); `ViewLodCompat`; `ViewSceneAccess`; `ViewSceneEnvironment`; `ViewSceneRenderer` (`Viewport`); `ViewSceneWorldAccess`; `ViewShaderCompat`; `ViewSceneRequests` |
+| `lib.client.sound` | `FollowingSoundInstance` |
+| `lib.client.tooltip` | `ClientColorEffectTooltip` |
 
 ### Worker and chat extensions
 

@@ -13,6 +13,10 @@ This page specifies the supported CC:Tweaked surface for Gadgets & Gizmos `2.0`.
 - [API rules](#api-rules)
 - [Peripheral types](#peripheral-types)
 - [Advanced Contraption Controller](#advanced-contraption-controller)
+- [Native peripheral hub](#native-peripheral-hub)
+- [SCM shipping schedule bridge](#scm-shipping-schedule-bridge)
+- [SCM brain data](#scm-brain-data)
+- [Container telemetry](#container-telemetry)
 - [Graph snapshots](#graph-snapshots)
 - [Editing a graph](#editing-a-graph)
 - [Graph handles](#graph-handles)
@@ -31,8 +35,10 @@ This page specifies the supported CC:Tweaked surface for Gadgets & Gizmos `2.0`.
 
 | Component | Supported version |
 | --- | --- |
-| Gadgets & Gizmos | `2.0-pre-release-4` |
+| Gadgets & Gizmos | `2.0.0-Pre-Release-5` |
+| Library loader version / artifact | `2.0.0` / `V2.0.0` |
 | Graph bridge API | `4` |
+| Schedule bridge API | `1` |
 | Minecraft | `1.21.1` |
 | Java | `21` |
 | NeoForge | `21.1.228` or newer compatible version |
@@ -133,7 +139,7 @@ The current integration documents these type strings. Prefix entries match every
 
 | Type | Purpose |
 | --- | --- |
-| `advanced_contraption_controller` | ACC controller controls, live graph runtime and graph editing bridge |
+| `advanced_contraption_controller` | ACC controller controls, graph/schedule bridges and linked native peripherals; also advertises `peripheral_hub` |
 | `analogue_contraption_controller` | Named controller inputs, bindings and direct targets |
 | `monitor` | ACC Display or Universal Display Adapter terminal surface |
 | `thruster` | Single thruster control and telemetry |
@@ -155,6 +161,7 @@ The current integration documents these type strings. Prefix entries match every
 | `vector_thruster` / `liquid_vector_thruster` | Optional propulsion vector thruster bridge |
 | `create_connected_*` | Create Connected block family bridge |
 | External machine types | Optional Simulated and Aeronautics machine bridges |
+| Native storage types | Capability-backed item/fluid/energy methods; `ContainerDataSource` targets also receive aggregate telemetry |
 
 External machine types currently include `laser_pointer`, `laser_sensor`, `analogue_transmission`, `redstone_accumulator`, `redstone_inductor`, `redstone_magnet`, `optical_sensor`, `docking_connector`, `altitude_sensor`, `hot_air_burner`, `steam_vent` and `mounted_potato_cannon`.
 
@@ -166,7 +173,7 @@ ACC Set Data accepts `stabilize_axis` as `X Axis`, `Y Axis`, `Z Axis`, `XZ Axis`
 
 ## Advanced Contraption Controller
 
-The `advanced_contraption_controller` peripheral inherits the normal analogue controller surface and adds the graph bridge. Existing controller scripts can continue to use input, channel, alias, key, binding and direct-target methods.
+The Advanced Control Computer (ACC) retains the stable `advanced_contraption_controller` peripheral type. It inherits the normal analogue controller surface and adds the graph bridge. Existing controller scripts can continue to use input, channel, alias, key, binding and direct-target methods.
 
 Find and wrap the ACC with the bundled module:
 
@@ -238,6 +245,8 @@ assert(acc:version() >= 4, "This program requires ACC graph API 4")
 | `acc:node(idOrAlias)` | Returns a read-only active root-node handle for live output reads. |
 | `acc:get([view])` | Returns a raw `draft` or `active` snapshot. |
 | `acc:status()` | Returns graph revision, API and validity status. |
+| `acc:getPeripherals()` | Returns a detached short-ID to native-name lookup with a Lua `.list()` helper. |
+| `acc:peripheral(id)` | Returns the same native name as `acc:getPeripherals()[id]`; errors if unavailable. |
 | `acc:version()` | Returns the graph API version. |
 | `acc:nodeTypes()` | Returns the registered node definitions. |
 | `acc:help([method])` | Returns graph API help. |
@@ -250,6 +259,137 @@ assert(acc:version() >= 4, "This program requires ACC graph API 4")
 | `acc:receive(name, [data])` | Delivers a transport event to this ACC without retransmission. |
 
 `acc.raw` is the wrapped CC peripheral. Use it when a script needs a raw method which the high-level module does not wrap.
+
+## Native peripheral hub
+
+The ACC's existing `advanced_contraption_controller` type additionally advertises `peripheral_hub`. It exposes available native CC peripherals selected by stored/copied linker bindings and draft/applied graph Target/Source selections, including function graphs. It uses the same moving-block and selected-face resolver as Get/Set Data and supports explicit, dynamic and generic capability-backed peripherals, including methods supplied by other mods. It excludes itself and deduplicates equivalent peripherals. Unloaded or removed targets are unavailable; discovery never loads chunks.
+
+| Raw method | Contract |
+| --- | --- |
+| `getPeripherals()` | Maps local IDs such as `thruster_0` to native names |
+| `peripheral(id)` | Returns that identical native name; errors for an unavailable ID |
+| `getNamesRemote()` | Lists available native names |
+| `isPresentRemote(name)` | Tests current presence |
+| `getTypeRemote(name)` | Returns all target types, or nil when unavailable |
+| `hasTypeRemote(name, type)` | Tests a target type, or returns nil when unavailable |
+| `getMethodsRemote(name)` | Lists native methods, or returns nil when unavailable |
+| `callRemote(name, method, ...)` | Forwards arguments, all return values and yields to the native target |
+
+Native names are namespace-qualified, for example `acc_<controller UUID>/thruster_0`. Pass those names to ordinary `peripheral.wrap`, `peripheral.find`, `peripheral.getType`, `peripheral.getMethods` and native transfer methods. Local IDs alone are not attachment names. Generic primary type IDs can contain a namespace, so always enumerate rather than infer IDs from labels.
+
+```lua
+local acc = require("gadgetsandgizmos.acc").find()
+local lookup = acc:getPeripherals()
+
+for _, id in ipairs(lookup.list()) do
+    local name = lookup[id]
+    local device = peripheral.wrap(name)
+    if device then
+        print(id, name, peripheral.getType(name))
+    end
+end
+
+local name = lookup.thruster_0
+if name then
+    assert(name == acc:peripheral("thruster_0"))
+    local thruster = peripheral.wrap(name)
+    if thruster then thruster.setEnabled(true) end
+end
+```
+
+`acc:getPeripherals()` and `acc:peripheral(id)` use colon calls on the high-level Bridge. Raw wrappers use `raw.getPeripherals()` and `raw.peripheral(id)` with dot calls. Both lookups contain the same name strings. Target methods use ordinary bound dot calls, such as `thruster.setEnabled(true)`.
+
+The high-level lookup is decorated by the library module `gadgetsngizmos.peripheral_aliases.withList(aliases)`. `.list()` returns a new sorted array of string alias IDs whose values are strings. Its metatable helper adds no entries to `pairs()` or printed mappings. Empty lookups return an empty array; changing the returned array cannot change the lookup. The raw Java/CC lookup has no callable `.list()` helper. Obtain another lookup to refresh either snapshot.
+
+IDs remain associated with targets and are never reassigned within a hub lifetime, including temporary target loss. They are session state; enumerate again after controller reloads. Each attached computer receives its own target attachment, events, work monitor and owned filesystem mounts. Target removal/replacement queues `peripheral_detach`; new availability queues `peripheral`. Detaching a computer or removing a target closes its attachments/mounts, and stale calls reject unavailable targets. The addon refreshes attached hubs every ten server ticks as well as during discovery/calls, so idle Lua programs can receive changes.
+
+For transfers between linked inventories, use the destination's native name:
+
+```lua
+local hub = peripheral.find("advanced_contraption_controller")
+assert(hub, "Attach an ACC")
+local names = hub.getPeripherals()
+local srcName = assert(names["minecraft:chest_0"], "Link a source chest")
+local dstName = assert(names["minecraft:chest_1"], "Link a destination chest")
+local source = assert(peripheral.wrap(srcName))
+print(source.pushItems(dstName, 1, 16))
+```
+
+The example assumes the enumerated IDs identify the intended chests. Session IDs express native type/discovery identity rather than user labels; select and verify devices before automating a particular inventory. The hub forwards native methods rather than adding graph control methods to each target. Its discovery is separate from the rednet Named Event bus below.
+
+The reusable Java hub, container generic source and Lua alias helper are documented in the [library API](Home#cctweaked-peripheral-hubs).
+
+## SCM shipping schedule bridge
+
+The ACC also exposes its controller-owned Shipping Schedule Scratch graph through `acc.raw` or a directly wrapped `advanced_contraption_controller`. Schedule API version `1` is independent of graph API version `4`.
+
+| Method | Contract |
+| --- | --- |
+| `getScheduleApiVersion()` | Returns `1` |
+| `listScheduleApiMethods()` / `getScheduleApiHelp([method])` | List signatures or return all/individual help |
+| `getScheduleGraph([view])` | Returns draft/active schedule graph, default draft |
+| `listScheduleBlockTypes()` | Lists installed instructions, conditions and flow blocks |
+| `getScheduleStatus()` | Returns workspace/pilot state, revisions and live route telemetry |
+| `getScheduleBlockProperties(nodeId)` | Returns editable string properties |
+| `getScheduleBlockInputs(nodeId)` | Returns one-based item/frequency input slots |
+| `mutateScheduleGraph(expectedRevision, operations)` | Atomically applies up to 512 ordered operations |
+| `validateScheduleGraph()` | Reports executable draft steps |
+| `applyScheduleGraph(expectedRevision)` | Confirms the revision; successful schedule saves are already active |
+| `startSchedule()` / `restartSchedule()` | Starts/restarts the controller graph without requiring a schedule item |
+| `pauseSchedule()` / `resumeSchedule()` | Pauses/resumes the installed runtime |
+| `stopSchedule()` / `skipSchedule()` | Stops/resets, or skips the current step |
+| `readScheduleItem()` / `writeScheduleItem()` | Explicitly imports/exports the adjacent pilot's held schedule |
+
+Snapshots contain `version`, `revision`, `template`, `cyclic`, `nodes` and `edges`. Nodes contain `id`, `type`, `label`, `x`, `y`, `parentId`, `cBlock`, `properties` and `inputs`; input rows contain one-based `slot`, `label`, `item` and `count`.
+
+Operations are `append_instruction`, `append_condition`, `append_detached_condition`, `attach_condition`, `move_condition`, `detach_condition`, `add_flow`, `remove`, `move`, `reorder_instruction`, `set_parent`, `clear_parent`, `place_child`, `connect`, `insert_before`, `set_property`, `set_input` and `set_cyclic`. Creation may supply a unique `$` temporary ID for later operations in that batch. Results contain `saved`, `applied`, `valid`, `revision`, `code`, `message`, `resolvedIds` and `diagnostics`.
+
+```lua
+local acc = require("gadgetsandgizmos.acc").find()
+assert(acc.raw.getScheduleApiVersion() == 1)
+local draft = acc.raw.getScheduleGraph("draft")
+local result = acc.raw.mutateScheduleGraph(draft.revision, {
+    { op = "set_cyclic", value = true }
+})
+assert(result.saved, result.message)
+assert(acc.raw.startSchedule(), "SCM schedule could not start")
+```
+
+This edits cyclic behaviour on an existing executable schedule. Discover installed block types and construct its instructions/conditions before starting an empty schedule.
+
+## SCM brain data
+
+For an ACC controlling an SCM vehicle, `getGraphNodeOutputs(nodeIdOrAlias)` reads an active `scm_brain_debug` node's live values:
+
+| Output | Value |
+| --- | --- |
+| `scm_brain_available` | Availability of a live vehicle snapshot |
+| `scm_brain_state`, `scm_brain_reason` | Behaviour and reason |
+| `scm_brain_vehicle_name`, `scm_brain_vehicle_id` | Vehicle identity |
+| `scm_brain_game_time` | Snapshot server tick |
+| `scm_brain_anchor_x`, `scm_brain_anchor_y`, `scm_brain_anchor_z` | World nameplate anchor |
+| `scm_brain_data` | Nested overview, telemetry, command, guidance, route, traffic, collision, speed, control and planner data |
+
+Retained schedule geometry follows the current ordered stop; it does not grant dock ownership. Live provisioning, approach traffic and final physical docking still determine access. Autonomous collision avoidance remains active even for legacy graphs with `avoid_collisions=false`. Debug destination lines are unvalidated intent and never movement authorisation. See [docking/control contracts](Home#scm-integration).
+
+## Container telemetry
+
+The library generic source adds aggregate reads to blocks implementing `ContainerDataSource`, including Smart Containers and Shipping Manifests. It supplements native inventory/fluid/energy methods instead of replacing their transfer behaviour.
+
+| Method | Contract |
+| --- | --- |
+| `getData()` | Returns every represented resource category and total |
+| `getItems()` | Returns item display-name to numeric count map |
+| `getItemCount()` | Returns total item count |
+| `getItemCapacity()` | Returns total item capacity |
+
+```lua
+local storage = assert(peripheral.wrap("right"), "Attach a storage target")
+local data = storage.getData()
+print(data.items["Iron Ingot"] or 0, data.item_count, data.item_capacity)
+```
+
+Smart Vault/Tank/Battery reads cover their connected loaded storage network, including mixed resource types. Display names combine component variants; fluid map keys remain registry IDs. Fill values are zero-to-one fractions and exact long-capacity FE is used where available. Unavailable members produce typed empty maps/zero totals without loading chunks. Native CC storage methods such as `size`, `list`, transfers and energy reads retain their own capability contracts. See the [complete telemetry schema](Home#container-telemetry).
 
 ## Graph snapshots
 
@@ -844,6 +984,8 @@ Use `ctdocs analogue_contraption_controller` for the complete input/config table
 
 ### Thrusters and bearings
 
+`thruster_bearing`, `vector_bearing` and `aileron_bearing` share attached-thruster/RCS fleet methods, including `listThrusters`, `listRcsThrusters`, `getNetworkInfo`, aliases and individual/bulk control. Their mounted fluid/FE forwarding uses the same reusable [assembly control/resource API](Home#mounted-assembly-controls). Existing type IDs, target UUIDs and `ThrusterAliases` saved data remain compatible.
+
 Thruster peripherals expose computer control modes, throttle, enabled state, fuel, burn time and thrust telemetry. Bearing peripherals additionally expose assembled state, head controls and attached-device fleet methods.
 
 Servo-capable bearings consume the shared exact kinetic angle used by Create and compatible Simulated/Aeroworks sources. For a Simulated Torsion Spring, the bearing reads the spring's existing accumulated output angle and follows its kinetic source chain; Gadgets & Gizmos does not replace or inject a second Torsion Spring angle publisher. Hand Cranks, Valve Handles, Sequenced Gearshifts, Steering Wheels, Torsion Springs, Aeroworks servos and the Smart Gearbox can therefore drive a bearing angle through an ordinary connected kinetic network. The Smart Gearbox publishes each face independently and preserves gear ratios and direction changes through intermediate shafts and gears; direct adjacency is not required.
@@ -985,6 +1127,7 @@ The checked-in CC catalogue is generated from the actual addon peripheral method
 | File | Purpose |
 | --- | --- |
 | `data/computercraft/lua/rom/modules/main/gadgetsandgizmos/acc.lua` | High-level ACC graph and variable module |
+| `data/computercraft/lua/rom/modules/main/gadgetsngizmos/peripheral_aliases.lua` | Library alias-map `.list()` helper used by ACC native peripheral discovery |
 | `data/computercraft/lua/rom/modules/main/gadgetsandgizmos/docs_catalog.lua` | Generated peripheral method catalogue |
 | `data/computercraft/lua/rom/modules/main/gng/acc.lua` | Short `gng.acc` alias |
 | `data/computercraft/lua/rom/modules/main/gadgets/acc.lua` | `gadgets.acc` alias |
